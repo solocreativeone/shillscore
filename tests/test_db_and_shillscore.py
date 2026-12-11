@@ -1,0 +1,151 @@
+"""Tests for SQLite persistence, pending rechecks across restarts, /stats, and ShillScore."""
+
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from shillscore.db import Database
+
+
+def _log_call(
+    db: Database,
+    *,
+    chat_id: int = -1001,
+    user_id: int = 1,
+    display_name: str = "Alice",
+    token_address: str = "Token11111111111111111111111111111111111111",
+    token_symbol: str | None = "TKN",
+    verdict: str = "PASS",
+    entry_price: float | None = 1.0,
+    created_at: datetime | None = None,
+):
+    return db.log_token_check(
+        chat_id=chat_id,
+        chat_type="supergroup",
+        message_id=10,
+        sharer_user_id=user_id,
+        sharer_username=display_name.lower(),
+        sharer_display_name=display_name,
+        token_address=token_address,
+        token_symbol=token_symbol,
+        token_name=token_symbol,
+        verdict=verdict,
+        reasons=["ok"],
+        liquidity_usd=100_000.0,
+        volume_24h_usd=50_000.0,
+        pool_age_hours=100.0,
+        top10_holders_pct=20.0,
+        entry_price_usd=entry_price,
+        created_at=created_at,
+    )
+
+
+def test_first_share_per_group_rule(tmp_path):
+    db_file = str(tmp_path / "test.db")
+    db = Database(db_file)
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+    res1 = _log_call(db, chat_id=-100, user_id=1, display_name="Alice", token_address="AddrA", created_at=t0)
+    res2 = _log_call(db, chat_id=-100, user_id=2, display_name="Bob", token_address="AddrA", created_at=t0 + timedelta(minutes=5))
+    # Same token in a different group counts as first share in that group
+    res3 = _log_call(db, chat_id=-200, user_id=2, display_name="Bob", token_address="AddrA", created_at=t0 + timedelta(minutes=10))
+
+    assert res1.is_first_group_call is True
+    assert res1.original_sharer_name is None
+
+    assert res2.is_first_group_call is False
+    assert res2.original_sharer_name == "Alice"
+
+    assert res3.is_first_group_call is True
+    db.close()
+
+
+def test_pending_rechecks_survive_restart(tmp_path):
+    db_file = str(tmp_path / "restart.db")
+    t0 = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+
+    db1 = Database(db_file)
+    logged = _log_call(db1, entry_price=2.0, created_at=t0)
+    assert db1.get_due_rechecks(now=t0 + timedelta(minutes=30)) == []
+    db1.close()
+
+    # Re-open database (simulating process restart 2 hours later)
+    db2 = Database(db_file)
+    due = db2.get_due_rechecks(now=t0 + timedelta(hours=2))
+    assert len(due) == 1
+    assert due[0].check_id == logged.check_id
+    assert due[0].horizon == "1h"
+
+    status_1h = db2.record_recheck_price(
+        logged.check_id, "1h", 3.0, checked_at=t0 + timedelta(hours=2)
+    )
+    assert status_1h == "resolved"
+
+    # 24h is still pending until T0 + 24h
+    assert db2.get_due_rechecks(now=t0 + timedelta(hours=23)) == []
+    due_24 = db2.get_due_rechecks(now=t0 + timedelta(hours=24, minutes=1))
+    assert len(due_24) == 1
+    assert due_24[0].horizon == "24h"
+    db2.close()
+
+
+def test_shillscore_median_threshold_and_unresolved(tmp_path):
+    db = Database(str(tmp_path / "lb.db"))
+    t0 = datetime(2026, 12, 1, 0, 0, tzinfo=timezone.utc)
+
+    # Alice: 4 first-share calls -> 3 resolved (+100%, -50%, +20%) -> median = +20%, plus 1 unresolved
+    a1 = _log_call(db, chat_id=-1, user_id=1, display_name="Alice", token_address="T1", token_symbol="TK1", entry_price=1.0, created_at=t0)
+    a2 = _log_call(db, chat_id=-1, user_id=1, display_name="Alice", token_address="T2", token_symbol="TK2", entry_price=2.0, created_at=t0)
+    a3 = _log_call(db, chat_id=-1, user_id=1, display_name="Alice", token_address="T3", token_symbol="TK3", entry_price=10.0, created_at=t0)
+    a4 = _log_call(db, chat_id=-1, user_id=1, display_name="Alice", token_address="T4", token_symbol="DEAD", entry_price=1.0, created_at=t0)
+
+    db.record_recheck_price(a1.check_id, "24h", 2.0)   # +100%
+    db.record_recheck_price(a2.check_id, "24h", 1.0)   # -50%
+    db.record_recheck_price(a3.check_id, "24h", 12.0)  # +20%
+    # Simulate 3 failed attempts for DEAD token -> unresolved
+    for _ in range(3):
+        st = db.record_recheck_price(a4.check_id, "24h", None)
+    assert st == "unresolved"
+
+    # Bob: 3 first-share calls -> +50%, +50%, +50% -> median = +50%
+    for idx in range(3):
+        b = _log_call(db, chat_id=-1, user_id=2, display_name="Bob", token_address=f"B{idx}", token_symbol=f"B{idx}", entry_price=1.0, created_at=t0)
+        db.record_recheck_price(b.check_id, "24h", 1.5)
+
+    # Carol: only 2 calls (should be unranked, not ranked)
+    for idx in range(2):
+        c = _log_call(db, chat_id=-1, user_id=3, display_name="Carol", token_address=f"C{idx}", token_symbol=f"C{idx}", entry_price=1.0, created_at=t0)
+        db.record_recheck_price(c.check_id, "24h", 5.0)
+
+    # Duplicate share by Carol of T1 in same group must NOT count
+    dup = _log_call(db, chat_id=-1, user_id=3, display_name="Carol", token_address="T1", token_symbol="TK1", entry_price=1.0, created_at=t0)
+    assert dup.is_first_group_call is False
+
+    # Different group (-2) must stay isolated
+    _log_call(db, chat_id=-2, user_id=9, display_name="Zoe", token_address="T1", token_symbol="TK1", entry_price=1.0, created_at=t0)
+
+    lb = db.get_group_leaderboard(-1)
+    assert [u.display_name for u in lb.ranked] == ["Bob", "Alice"]
+    assert lb.ranked[0].shill_score_pct == pytest.approx(50.0)
+    assert lb.ranked[0].total_calls == 3
+
+    alice = lb.ranked[1]
+    assert alice.shill_score_pct == pytest.approx(20.0)
+    assert alice.total_calls == 4
+    assert alice.resolved_calls == 3
+    assert alice.unresolved_calls == 1
+    assert len(alice.unresolved_tokens) == 1
+    assert "DEAD" in alice.unresolved_tokens[0]
+
+    assert len(lb.unranked) == 1
+    assert lb.unranked[0].display_name == "Carol"
+    assert lb.unranked[0].total_calls == 2
+
+    stats = db.get_group_stats(-1)
+    assert stats.total_checks == 10
+    assert stats.unique_calls == 9
+    assert stats.unresolved_24h == 1
+    assert len(stats.unresolved_24h_tokens) == 1
+    assert stats.unresolved_24h_tokens[0].token_symbol == "DEAD"
+
+    db.close()
