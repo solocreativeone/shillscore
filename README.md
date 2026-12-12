@@ -84,13 +84,13 @@ python -m shillscore
 ShillScore queries the **CoinGecko Pro / Onchain API** (`https://pro-api.coingecko.com/api/v3`) for network `solana`, authenticating with the `x-cg-pro-api-key` HTTP header:
 
 1. `GET /onchain/networks/solana/tokens/{address}`  
-   Fetches token `name`, `symbol`, `price_usd`, `price_change_percentage.h24` (shown beside the chart price), `total_reserve_in_usd` (used for **Token Liquidity (Total Reserve)**), and `volume_usd.h24` (used for **Token 24h Volume**). Both liquidity and 24h volume share the same token-level scope. The chart hides the percentage when `price_change_percentage.h24` is missing; it is never calculated from OHLCV candles.
+   Fetches token `name`, `symbol`, `price_usd`, `total_reserve_in_usd` (used for **Token Liquidity (Total Reserve)**), and `volume_usd.h24` (used for **Token 24h Volume**). Both liquidity and 24h volume share the same token-level scope.
 2. `GET /onchain/networks/solana/tokens/{address}/info`  
    Fetches `holders.count`, `holders.distribution_percentage.top_10`, `mint_authority`, and `freeze_authority` (from `data.attributes`).
 3. `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=10` *(Analyst plan+)*  
    Fallback source to sum top-10 holder percentages if `distribution_percentage.top_10` is absent.
 4. `GET /onchain/networks/solana/tokens/{address}/pools?page=1`  
-   Fetches liquidity pools (`reserve_in_usd`, `pool_created_at`, `name`, `address`) to compute **Oldest Pool Age** (using the earliest `pool_created_at` across returned pools) and identify the highest-reserve **Primary Pool** name/address for display and charting (plus fallback `price_usd` if absent on `/tokens/{address}`).
+   Fetches liquidity pools (`reserve_in_usd`, `pool_created_at`, `name`, `address`, `price_change_percentage.h24`) to compute **Oldest Pool Age** (using the earliest `pool_created_at` across returned pools) and identify the highest-reserve **Primary Pool** name/address for display and charting (plus fallback `price_usd` if absent on `/tokens/{address}`). The chart shows that primary pool's 24h percentage change beside its price, labelled `Pool 24h`; the percentage is hidden if missing and is never calculated from OHLCV candles.
 5. `GET /onchain/networks/solana/pools/{pool_address}/ohlcv/minute?aggregate=15&limit=96&currency=usd&token={address}&include_empty_intervals=true`  
    Fetches 15-minute OHLCV candles for the primary pool to draw the price chart image sent with the verdict caption (falls back to text-only if unavailable).
 

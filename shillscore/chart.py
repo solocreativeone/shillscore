@@ -165,7 +165,7 @@ def render_price_chart(
     if price_change_24h_pct is not None and math.isfinite(price_change_24h_pct):
         sign = "+" if price_change_24h_pct >= 0 else ""
         change_color = UP_COLOR if price_change_24h_pct >= 0 else DOWN_COLOR
-        pct_str = f"({sign}{price_change_24h_pct:.1f}%)"
+        pct_str = f"Pool 24h {sign}{price_change_24h_pct:.1f}%"
         cw, ch = _text_size(draw, pct_str, font_sub)
         gap = 8
         draw.text((right_edge - cw - gap - pw, 12), price_str, font=font_title, fill=TEXT_PRIMARY)

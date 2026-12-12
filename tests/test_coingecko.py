@@ -31,7 +31,6 @@ def test_fetch_token_snapshot_full_data():
                             "name": "Bonk",
                             "symbol": "BONK",
                             "price_usd": "0.000025",
-                            "price_change_percentage": {"h24": "-12.5"},
                             "total_reserve_in_usd": "1000000",
                             "volume_usd": {"h24": "5000000"},
                         }
@@ -82,6 +81,7 @@ def test_fetch_token_snapshot_full_data():
                                 "reserve_in_usd": "20000.0",
                                 "pool_created_at": "2026-12-11T10:00:00Z",
                                 "volume_usd": {"h24": "1000"},
+                                "price_change_percentage": {"h24": "88.0"},
                             }
                         },
                         {
@@ -91,6 +91,7 @@ def test_fetch_token_snapshot_full_data():
                                 "reserve_in_usd": "750000.5",
                                 "pool_created_at": "2026-12-01T12:00:00Z",
                                 "volume_usd": {"h24": "4500000"},
+                                "price_change_percentage": {"h24": "-12.5"},
                             }
                         },
                     ]

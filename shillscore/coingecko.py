@@ -338,7 +338,7 @@ class CoinGeckoClient:
             _parse_float(tok_vol_dict.get("h24")) if isinstance(tok_vol_dict, dict) else None
         )
 
-        pct_dict = token_attrs.get("price_change_percentage")
+        pct_dict = (primary_pool_attrs or {}).get("price_change_percentage")
         price_change_24h_pct = (
             _parse_signed_float(pct_dict.get("h24")) if isinstance(pct_dict, dict) else None
         )

@@ -37,7 +37,7 @@ def test_render_price_chart_requires_at_least_two_candles():
     ) is None
 
 
-def test_chart_percent_uses_token_change_and_is_hidden_when_missing(monkeypatch):
+def test_chart_pool_percent_is_labelled_and_hidden_when_missing(monkeypatch):
     from PIL import ImageDraw
 
     drawn_text: list[str] = []
@@ -58,7 +58,7 @@ def test_chart_percent_uses_token_change_and_is_hidden_when_missing(monkeypatch)
         token_address="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
         price_change_24h_pct=-12.5,
     )
-    assert "(-12.5%)" in drawn_text
+    assert "Pool 24h -12.5%" in drawn_text
 
     drawn_text.clear()
     render_price_chart(
