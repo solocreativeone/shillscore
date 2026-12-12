@@ -155,6 +155,7 @@ def _mock_coingecko(*, mint_authority="no", freeze_authority="no", name="Bonk"):
                         "name": name,
                         "symbol": "BONK",
                         "price_usd": "0.00002",
+                        "total_reserve_in_usd": "120000",
                         "volume_usd": {"h24": "90000"},
                     }
                 }
@@ -212,6 +213,8 @@ def test_group_message_detection_and_commands(tmp_path):
             assert call["reply_markup"] is not None
             assert len(call["reply_markup"].inline_keyboard[0]) == 3
             assert "Verdict: PASS" in reply
+            assert "Primary Pool: <b>BONK / SOL</b>" in reply
+            assert "<b>Token Liquidity (Total Reserve):</b>" in reply
             assert "First group call" in reply
             assert "Alice" in reply
             assert ATTRIBUTION_LINE in reply

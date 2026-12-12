@@ -9,7 +9,7 @@ Built during the hackathon from 1 Dec 2026.
 ## Features
 
 - **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>`.
-- **Fixed, Transparent Rules**: Evaluates **Liquidity**, **24h Volume**, **Pool Age**, and **Top-10 Holder Concentration**. Missing data never counts as `PASS`.
+- **Fixed, Transparent Rules**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority**. Missing data never counts as `PASS`.
 - **Persistent 1h & 24h Rechecks**: All checks, entry prices, and pending 1h/24h recheck deadlines are stored in SQLite (`data/shillscore.db` by default) and automatically resume after bot restarts.
 - **Per-Group `/stats` & `/leaderboard` (ShillScore)**: Every group/chat has isolated statistics and a **ShillScore** leaderboard.
 - **CoinGecko Attribution**: All bot replies include `Data by CoinGecko API`.
@@ -83,13 +83,13 @@ python -m shillscore
 ShillScore queries the **CoinGecko Pro / Onchain API** (`https://pro-api.coingecko.com/api/v3`) for network `solana`, authenticating with the `x-cg-pro-api-key` HTTP header:
 
 1. `GET /onchain/networks/solana/tokens/{address}`  
-   Fetches token `name`, `symbol`, `price_usd`, `volume_usd.h24`, and `total_reserve_in_usd`.
+   Fetches token `name`, `symbol`, `price_usd`, `total_reserve_in_usd` (used for **Token Liquidity (Total Reserve)**), and `volume_usd.h24` (used for **Token 24h Volume**). Both liquidity and 24h volume share the same token-level scope.
 2. `GET /onchain/networks/solana/tokens/{address}/info`  
    Fetches `holders.count`, `holders.distribution_percentage.top_10`, `mint_authority`, and `freeze_authority` (from `data.attributes`).
 3. `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=10` *(Analyst plan+)*  
    Fallback source to sum top-10 holder percentages if `distribution_percentage.top_10` is absent.
 4. `GET /onchain/networks/solana/tokens/{address}/pools?page=1`  
-   Fetches liquidity pools (`reserve_in_usd`, `pool_created_at`, `volume_usd.h24`) to measure primary pool liquidity and pool age.
+   Fetches liquidity pools (`reserve_in_usd`, `pool_created_at`, `name`, `address`) to compute **Oldest Pool Age** (using the earliest `pool_created_at` across returned pools) and identify the highest-reserve **Primary Pool** name for display only (plus fallback `price_usd` if absent on `/tokens/{address}`).
 
 For scheduled **1h** and **24h** price rechecks, the background worker only calls `GET /onchain/networks/solana/tokens/{address}` (and caches prices per token within each polling batch) to conserve API credits.
 
@@ -113,14 +113,14 @@ For scheduled **1h** and **24h** price rechecks, the background worker only call
 
 ## Verdict Rules & Fixed Thresholds
 
-Each token is evaluated on four market/holder metrics plus two Solana authority checks from `/tokens/{address}/info`:
+Each token is evaluated on four token/pool/holder metrics plus two Solana authority checks:
 
 | Metric | PASS | CAUTION | AVOID | Missing / Unknown Data |
 | :--- | :--- | :--- | :--- | :--- |
-| **Liquidity** (`reserve_in_usd` of primary pool) | `>= $50,000` | `$10,000 – $49,999` | `< $10,000` | `MISSING` |
-| **24h Volume** (`volume_usd.h24`) | `>= $25,000` | `$5,000 – $24,999` | `< $5,000` | `MISSING` |
-| **Pool Age** (hours since primary pool creation) | `>= 72h` (3 days) | `24h – 71.9h` | `< 24h` | `MISSING` |
-| **Top-10 Holders** (% of total supply) | `<= 30%` | `30.1% – 50%` | `> 50%` | `MISSING` |
+| **Token Liquidity (Total Reserve)** (`total_reserve_in_usd` from token endpoint) | `>= $50,000` | `$10,000 – $49,999` | `< $10,000` | `MISSING` |
+| **Token 24h Volume** (`volume_usd.h24` from token endpoint) | `>= $25,000` | `$5,000 – $24,999` | `< $5,000` | `MISSING` |
+| **Oldest Pool Age** (hours since oldest pool's `pool_created_at`) | `>= 72h` (3 days) | `24h – 71.9h` | `< 24h` | `MISSING` |
+| **Top-10 Holders (% Supply)** (% of total supply) | `<= 30%` | `30.1% – 50%` | `> 50%` | `MISSING` |
 | **Mint Authority** (`mint_authority`) | `"no"` (revoked, or `"false"` / `"disabled"`) | `"yes"` (or `"true"` / `"active"` / `"enabled"`) or active address (capped at `CAUTION`) | - | `null` / `"unknown"` (`MISSING`) |
 | **Freeze Authority** (`freeze_authority`) | `"no"` (revoked, or `"false"` / `"disabled"`) | `"yes"` (or `"true"` / `"active"` / `"enabled"`) or active address (capped at `CAUTION`) | - | `null` / `"unknown"` (`MISSING`) |
 
@@ -152,7 +152,7 @@ Each token is evaluated on four market/holder metrics plus two Solana authority 
 - **Solana only**: Address validation and CoinGecko queries target Solana (`network = "solana"`).
 - **Per-message address cap**: Passive message scanning processes at most 3 unique token addresses per message (`MAX_ADDRESSES_PER_MESSAGE = 3`).
 - **CoinGecko API dependency**: All price, pool, holder, and authority data comes from CoinGecko's Analyst/Pro Onchain API (no direct Solana RPC fallback). Missing or unindexed tokens cannot score `PASS`.
-- **Primary pool snapshot**: Liquidity and pool age are read from the highest-reserve pool returned on page 1 of `/tokens/{address}/pools`.
+- **Token-level liquidity & page-1 pools**: **Token Liquidity (Total Reserve)** (`total_reserve_in_usd`) and **Token 24h Volume** (`volume_usd.h24`) come from the token endpoint, while **Oldest Pool Age** and the **Primary Pool** display name are derived from the pools returned on page 1 of `/tokens/{address}/pools`.
 - **Recheck timing & retries**: 1h and 24h rechecks run only while the bot is running (polling SQLite every `RECHECK_POLL_SECONDS`, up to 50 due tasks per pass, max 3 attempts per horizon). Tokens that cannot be priced after 3 attempts or lacked a valid entry price are marked `unresolved`.
 - **Heuristic rules only**: Fixed thresholds highlight basic liquidity, volume, pool age, holder concentration, and authority flags; they are not financial advice or a full contract audit.
 

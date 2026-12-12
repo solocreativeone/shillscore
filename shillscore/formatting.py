@@ -161,12 +161,12 @@ def format_help_message() -> str:
         "🟢 PASS  •  🟡 CAUTION  •  🔴 AVOID\n"
         "<i>Missing or unknown data never counts as PASS.</i>\n"
         "<blockquote>"
-        f"• <b>Liquidity:</b> 🟢 ≥${LIQUIDITY_PASS_MIN_USD / 1000:.0f}k | 🟡 ≥${LIQUIDITY_CAUTION_MIN_USD / 1000:.0f}k | 🔴 &lt;${LIQUIDITY_CAUTION_MIN_USD / 1000:.0f}k\n"
-        f"• <b>24h Vol:</b> 🟢 ≥${VOLUME_24H_PASS_MIN_USD / 1000:.0f}k | 🟡 ≥${VOLUME_24H_CAUTION_MIN_USD / 1000:.0f}k | 🔴 &lt;${VOLUME_24H_CAUTION_MIN_USD / 1000:.0f}k\n"
-        f"• <b>Pool Age:</b> 🟢 ≥{POOL_AGE_PASS_MIN_HOURS:.0f}h | 🟡 ≥{POOL_AGE_CAUTION_MIN_HOURS:.0f}h | 🔴 &lt;{POOL_AGE_CAUTION_MIN_HOURS:.0f}h\n"
-        f"• <b>Top-10:</b> 🟢 ≤{TOP10_HOLDERS_PASS_MAX_PCT:.0f}% | 🟡 ≤{TOP10_HOLDERS_CAUTION_MAX_PCT:.0f}% | 🔴 &gt;{TOP10_HOLDERS_CAUTION_MAX_PCT:.0f}%\n"
-        "• <b>Mint Auth:</b> 🟢 revoked | 🟡 active / unknown\n"
-        "• <b>Freeze Auth:</b> 🟢 revoked | 🟡 active / unknown"
+        f"• <b>Token Liquidity (Total Reserve):</b> 🟢 ≥${LIQUIDITY_PASS_MIN_USD / 1000:.0f}k | 🟡 ≥${LIQUIDITY_CAUTION_MIN_USD / 1000:.0f}k | 🔴 &lt;${LIQUIDITY_CAUTION_MIN_USD / 1000:.0f}k\n"
+        f"• <b>Token 24h Volume:</b> 🟢 ≥${VOLUME_24H_PASS_MIN_USD / 1000:.0f}k | 🟡 ≥${VOLUME_24H_CAUTION_MIN_USD / 1000:.0f}k | 🔴 &lt;${VOLUME_24H_CAUTION_MIN_USD / 1000:.0f}k\n"
+        f"• <b>Oldest Pool Age:</b> 🟢 ≥{POOL_AGE_PASS_MIN_HOURS:.0f}h | 🟡 ≥{POOL_AGE_CAUTION_MIN_HOURS:.0f}h | 🔴 &lt;{POOL_AGE_CAUTION_MIN_HOURS:.0f}h\n"
+        f"• <b>Top-10 Holders (% Supply):</b> 🟢 ≤{TOP10_HOLDERS_PASS_MAX_PCT:.0f}% | 🟡 ≤{TOP10_HOLDERS_CAUTION_MAX_PCT:.0f}% | 🔴 &gt;{TOP10_HOLDERS_CAUTION_MAX_PCT:.0f}%\n"
+        "• <b>Mint Authority:</b> 🟢 revoked | 🟡 active / unknown\n"
+        "• <b>Freeze Authority:</b> 🟢 revoked | 🟡 active / unknown"
         "</blockquote>\n"
         "🏆 <b>ShillScore</b> = median 24h return of first-share calls in this group "
         f"<i>(min {MIN_RANKED_RESOLVED_CALLS} resolved calls to rank)</i>.\n\n"
@@ -200,7 +200,7 @@ def format_verdict_reply(
 
     meta_parts = [f"💵 Entry: <b>{_esc(_fmt_price(snapshot.price_usd))}</b>"]
     if snapshot.primary_pool_name:
-        meta_parts.append(f"🏊 Pool: <b>{_esc(snapshot.primary_pool_name)}</b>")
+        meta_parts.append(f"🏊 Primary Pool: <b>{_esc(snapshot.primary_pool_name)}</b>")
     if snapshot.holders_count is not None:
         meta_parts.append(f"👥 Holders: <b>{snapshot.holders_count:,}</b>")
 

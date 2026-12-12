@@ -27,6 +27,14 @@ def test_all_pass():
     assert res.verdict == "PASS"
     assert res.missing_count == 0
     assert all(c.status == "PASS" for c in res.checks)
+    assert [c.name for c in res.checks] == [
+        "Token Liquidity (Total Reserve)",
+        "Token 24h Volume",
+        "Oldest Pool Age",
+        "Top-10 Holders (% Supply)",
+        "Mint Authority",
+        "Freeze Authority",
+    ]
 
 
 def test_caution_thresholds():

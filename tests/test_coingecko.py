@@ -108,7 +108,7 @@ def test_fetch_token_snapshot_full_data():
     assert snap.symbol == "BONK"
     assert snap.name == "Bonk"
     assert snap.price_usd == pytest.approx(0.000025)
-    assert snap.liquidity_usd == pytest.approx(750000.5)
+    assert snap.liquidity_usd == pytest.approx(1000000.0)
     assert snap.volume_24h_usd == pytest.approx(5000000.0)
     assert snap.pool_age_hours == pytest.approx(240.0)
     assert snap.top10_holders_pct == pytest.approx(22.5)
@@ -118,6 +118,105 @@ def test_fetch_token_snapshot_full_data():
     assert snap.primary_pool_name == "BONK / SOL"
     assert snap.pool_count == 2
     assert all(h == "test-key" for h in captured_headers)
+
+
+def test_fetch_token_snapshot_oldest_pool_age_and_token_scope():
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/tokens/{TOKEN_ADDR}"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "attributes": {
+                            "name": "Bonk",
+                            "symbol": "BONK",
+                            "price_usd": "0.000025",
+                            "total_reserve_in_usd": "250000",
+                            "volume_usd": {"h24": "80000"},
+                        }
+                    }
+                },
+            )
+        if path.endswith("/pools"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "attributes": {
+                                "address": "PoolNewPrimary",
+                                "name": "BONK / SOL",
+                                "reserve_in_usd": "200000",
+                                "pool_created_at": "2026-12-11T00:00:00Z",
+                                "volume_usd": {"h24": "999999"},
+                            }
+                        },
+                        {
+                            "attributes": {
+                                "address": "PoolOldest",
+                                "name": "BONK / USDC",
+                                "reserve_in_usd": "10000",
+                                "pool_created_at": "2026-12-01T12:00:00Z",
+                                "volume_usd": {"h24": "100"},
+                            }
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    async def run():
+        async with _make_mock_client(handler) as http_client:
+            cg = CoinGeckoClient("test-key", client=http_client)
+            now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+            return await cg.fetch_token_snapshot(TOKEN_ADDR, now=now)
+
+    snap = asyncio.run(run())
+    assert snap.liquidity_usd == pytest.approx(250000.0)
+    assert snap.volume_24h_usd == pytest.approx(80000.0)
+    assert snap.primary_pool_name == "BONK / SOL"
+    assert snap.pool_age_hours == pytest.approx(240.0)
+
+
+def test_fetch_token_snapshot_no_pool_fallback_for_liquidity_or_volume():
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(f"/tokens/{TOKEN_ADDR}"):
+            return httpx.Response(
+                200,
+                json={"data": {"attributes": {"name": "Bonk", "symbol": "BONK", "price_usd": "0.1"}}},
+            )
+        if path.endswith("/pools"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "attributes": {
+                                "address": "Pool1",
+                                "name": "BONK / SOL",
+                                "reserve_in_usd": "500000",
+                                "pool_created_at": "2026-12-01T12:00:00Z",
+                                "volume_usd": {"h24": "250000"},
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    async def run():
+        async with _make_mock_client(handler) as http_client:
+            cg = CoinGeckoClient("test-key", client=http_client)
+            now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone.utc)
+            return await cg.fetch_token_snapshot(TOKEN_ADDR, now=now)
+
+    snap = asyncio.run(run())
+    assert snap.liquidity_usd is None
+    assert snap.volume_24h_usd is None
+    assert snap.primary_pool_name == "BONK / SOL"
+    assert snap.pool_age_hours == pytest.approx(240.0)
 
 
 def test_fetch_token_snapshot_fallback_top_holders_and_missing_info():

@@ -227,10 +227,9 @@ class CoinGeckoClient:
         symbol = _clean_str(token_attrs.get("symbol")) or _clean_str(info_attrs.get("symbol"))
         price_usd = _parse_float(token_attrs.get("price_usd"), allow_zero=False)
 
-        # Parse pools for liquidity (highest-reserve pool) and pool creation age.
+        # Parse pools for oldest pool creation age and primary pool display metadata.
         primary_pool_attrs: dict[str, Any] | None = None
         best_reserve = -1.0
-        pool_volumes: list[float] = []
         pool_created_candidates: list[datetime] = []
 
         for pool in pools_list:
@@ -244,33 +243,22 @@ class CoinGeckoClient:
             elif primary_pool_attrs is None:
                 primary_pool_attrs = attrs
 
-            vol_dict = attrs.get("volume_usd")
-            pool_vol = _parse_float(vol_dict.get("h24")) if isinstance(vol_dict, dict) else None
-            if pool_vol is not None:
-                pool_volumes.append(pool_vol)
-
             created_dt = _parse_iso_datetime(attrs.get("pool_created_at"))
             if created_dt is not None:
                 pool_created_candidates.append(created_dt)
 
-        liquidity_usd: float | None = None
-        if best_reserve >= 0:
-            liquidity_usd = best_reserve
-        else:
-            liquidity_usd = _parse_float(token_attrs.get("total_reserve_in_usd"))
+        # Liquidity and 24h volume share the same token-level scope from /tokens/{address}.
+        liquidity_usd = _parse_float(token_attrs.get("total_reserve_in_usd"))
 
         tok_vol_dict = token_attrs.get("volume_usd")
         volume_24h_usd = (
             _parse_float(tok_vol_dict.get("h24")) if isinstance(tok_vol_dict, dict) else None
         )
-        if volume_24h_usd is None and pool_volumes:
-            volume_24h_usd = sum(pool_volumes)
 
-        pool_created_at: datetime | None = None
-        if primary_pool_attrs is not None:
-            pool_created_at = _parse_iso_datetime(primary_pool_attrs.get("pool_created_at"))
-        if pool_created_at is None and pool_created_candidates:
-            pool_created_at = min(pool_created_candidates)
+        # Pool age always uses the oldest pool returned for the token.
+        pool_created_at: datetime | None = (
+            min(pool_created_candidates) if pool_created_candidates else None
+        )
 
         pool_age_hours: float | None = None
         if pool_created_at is not None:

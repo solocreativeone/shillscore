@@ -184,28 +184,28 @@ def evaluate_snapshot(snapshot: TokenSnapshot) -> VerdictResult:
     """Evaluate a TokenSnapshot into PASS, CAUTION, or AVOID with explicit reasons."""
     market_checks = (
         _eval_min_threshold(
-            "Liquidity",
+            "Token Liquidity (Total Reserve)",
             snapshot.liquidity_usd,
             LIQUIDITY_PASS_MIN_USD,
             LIQUIDITY_CAUTION_MIN_USD,
             _fmt_usd,
         ),
         _eval_min_threshold(
-            "24h Volume",
+            "Token 24h Volume",
             snapshot.volume_24h_usd,
             VOLUME_24H_PASS_MIN_USD,
             VOLUME_24H_CAUTION_MIN_USD,
             _fmt_usd,
         ),
         _eval_min_threshold(
-            "Pool Age",
+            "Oldest Pool Age",
             snapshot.pool_age_hours,
             POOL_AGE_PASS_MIN_HOURS,
             POOL_AGE_CAUTION_MIN_HOURS,
             _fmt_hours,
         ),
         _eval_max_threshold(
-            "Top-10 Holders",
+            "Top-10 Holders (% Supply)",
             snapshot.top10_holders_pct,
             TOP10_HOLDERS_PASS_MAX_PCT,
             TOP10_HOLDERS_CAUTION_MAX_PCT,
