@@ -12,17 +12,18 @@ Built during the hackathon from 1 Dec 2026.
 - **Fixed, Transparent Rules**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority**. Missing data never counts as `PASS`.
 - **Persistent 1h & 24h Rechecks**: All checks, entry prices, and pending 1h/24h recheck deadlines are stored in SQLite (`data/shillscore.db` by default) and automatically resume after bot restarts.
 - **Per-Group `/stats` & `/leaderboard` (ShillScore)**: Every group/chat has isolated statistics and a **ShillScore** leaderboard.
-- **CoinGecko Attribution**: All bot replies include `Data by CoinGecko API`.
+- **Price Chart Photo & Verdict Stamp**: Fetches primary-pool OHLCV candles from CoinGecko, renders a candlestick/price chart via Pillow with a large semi-transparent `PASS` / `CAUTION` / `AVOID` stamp and a `Data by CoinGecko API` footer strip, and sends it with the verdict as the caption (falling back to text-only if chart data is missing).
+- **CoinGecko Attribution**: All bot replies and chart images include `Data by CoinGecko API`.
 
 ---
 
 ## Setup (Termux)
 
-### 1. Install Python & Certificates in Termux
+### 1. Install Python, Pillow & Certificates in Termux
 
 ```bash
 pkg update && pkg upgrade
-pkg install python git ca-certificates
+pkg install python python-pillow git ca-certificates
 ```
 
 ### 2. Initialize Repo & Virtual Environment
@@ -30,13 +31,13 @@ pkg install python git ca-certificates
 ```bash
 cd ~/shillscore
 git init
-python -m venv .venv
+python -m venv --system-site-packages .venv
 source .venv/bin/activate
 pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-Dependencies in `requirements.txt` (`python-telegram-bot`, `httpx`, `python-dotenv`, `pytest`) are pure Python and require no Rust or C compiler.
+Dependencies in `requirements.txt` (`python-telegram-bot`, `httpx`, `python-dotenv`, `pytest`) are pure Python, and `python-pillow` is installed via Termux `pkg` so no Rust or C compilation is required.
 
 ### 3. Configure `.env`
 
@@ -89,7 +90,9 @@ ShillScore queries the **CoinGecko Pro / Onchain API** (`https://pro-api.coingec
 3. `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=10` *(Analyst plan+)*  
    Fallback source to sum top-10 holder percentages if `distribution_percentage.top_10` is absent.
 4. `GET /onchain/networks/solana/tokens/{address}/pools?page=1`  
-   Fetches liquidity pools (`reserve_in_usd`, `pool_created_at`, `name`, `address`) to compute **Oldest Pool Age** (using the earliest `pool_created_at` across returned pools) and identify the highest-reserve **Primary Pool** name for display only (plus fallback `price_usd` if absent on `/tokens/{address}`).
+   Fetches liquidity pools (`reserve_in_usd`, `pool_created_at`, `name`, `address`) to compute **Oldest Pool Age** (using the earliest `pool_created_at` across returned pools) and identify the highest-reserve **Primary Pool** name/address for display and charting (plus fallback `price_usd` if absent on `/tokens/{address}`).
+5. `GET /onchain/networks/solana/pools/{pool_address}/ohlcv/minute?aggregate=15&limit=96&currency=usd&token={address}&include_empty_intervals=true`  
+   Fetches 15-minute OHLCV candles for the primary pool to draw the price chart image sent with the verdict caption (falls back to text-only if unavailable).
 
 For scheduled **1h** and **24h** price rechecks, the background worker only calls `GET /onchain/networks/solana/tokens/{address}` (and caches prices per token within each polling batch) to conserve API credits.
 
@@ -107,7 +110,7 @@ For scheduled **1h** and **24h** price rechecks, the background worker only call
 - `/check <solana_address>`, `/c <solana_address>`: Check a specific Solana token address.
 - `/stats`, `/s`: Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens (with inline **Refresh** / **ShillScore** buttons).
 - `/leaderboard`, `/lb`: Show this group's **ShillScore** rankings (with inline **Refresh** / **Group Stats** buttons).
-- Verdict replies use Telegram HTML with tap-to-copy mint addresses, status badges, and quick inline links to **GeckoTerminal**, **Solscan**, and **DexScreener**. Bot commands are automatically registered in Telegram's `/` menu on startup.
+- Verdict replies use Telegram HTML with tap-to-copy mint addresses, status badges, and quick inline links to **GeckoTerminal**, **Solscan**, and **DexScreener**. When primary-pool OHLCV data is available, the verdict is sent as the photo caption on a Pillow-rendered price chart with a semi-transparent verdict stamp (`PASS`, `CAUTION`, or `AVOID`) and a `Data by CoinGecko API` footer strip; otherwise it falls back to a text-only reply. Bot commands (including `/c`, `/s`, `/lb`, `/h`) are automatically registered in Telegram's `/` menu on startup.
 
 ---
 
@@ -152,7 +155,8 @@ Each token is evaluated on four token/pool/holder metrics plus two Solana author
 - **Solana only**: Address validation and CoinGecko queries target Solana (`network = "solana"`).
 - **Per-message address cap**: Passive message scanning processes at most 3 unique token addresses per message (`MAX_ADDRESSES_PER_MESSAGE = 3`).
 - **CoinGecko API dependency**: All price, pool, holder, and authority data comes from CoinGecko's Analyst/Pro Onchain API (no direct Solana RPC fallback). Missing or unindexed tokens cannot score `PASS`.
-- **Token-level liquidity & page-1 pools**: **Token Liquidity (Total Reserve)** (`total_reserve_in_usd`) and **Token 24h Volume** (`volume_usd.h24`) come from the token endpoint, while **Oldest Pool Age** and the **Primary Pool** display name are derived from the pools returned on page 1 of `/tokens/{address}/pools`.
+- **Token-level liquidity & page-1 pools**: **Token Liquidity (Total Reserve)** (`total_reserve_in_usd`) and **Token 24h Volume** (`volume_usd.h24`) come from the token endpoint, while **Oldest Pool Age** and the **Primary Pool** display name/chart pool are derived from the pools returned on page 1 of `/tokens/{address}/pools`.
+- **Chart availability**: Price charts require at least 2 OHLCV candles from the primary pool; if OHLCV data is missing or unavailable, the bot sends the text verdict without an image.
 - **Recheck timing & retries**: 1h and 24h rechecks run only while the bot is running (polling SQLite every `RECHECK_POLL_SECONDS`, up to 50 due tasks per pass, max 3 attempts per horizon). Tokens that cannot be priced after 3 attempts or lacked a valid entry price are marked `unresolved`.
 - **Heuristic rules only**: Fixed thresholds highlight basic liquidity, volume, pool age, holder concentration, and authority flags; they are not financial advice or a full contract audit.
 

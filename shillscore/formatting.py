@@ -30,6 +30,7 @@ from shillscore.rules import (
 
 ATTRIBUTION_LINE = "Data by CoinGecko API"
 MAX_TELEGRAM_MESSAGE_LEN = 3900
+MAX_TELEGRAM_CAPTION_LEN = 1000
 
 _VERDICT_BADGE: dict[Verdict, str] = {
     "PASS": "🟢",
@@ -68,19 +69,25 @@ def _fmt_return(pct: float | None) -> str:
     return f"{sign}{pct:.1f}%"
 
 
-def _truncate_html_lines(lines: list[str], footer: str) -> str:
-    """Join lines while guaranteeing the message fits under Telegram's 4096-char limit."""
+def _truncate_html_lines(
+    lines: list[str],
+    footer: str,
+    *,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LEN,
+) -> str:
+    """Join lines while guaranteeing the message fits under Telegram's limit."""
     full = "\n".join([*lines, footer])
-    if len(full) <= MAX_TELEGRAM_MESSAGE_LEN:
+    if len(full) <= max_length:
         return full
 
+    trunc_note = "<i>…truncated to fit Telegram limit</i>"
     kept: list[str] = []
-    budget = MAX_TELEGRAM_MESSAGE_LEN - len(footer) - 32
+    budget = max(0, max_length - len(footer) - len(trunc_note) - 2)
     total = 0
     for line in lines:
         add_len = len(line) + 1
         if total + add_len > budget:
-            kept.append("<i>…truncated to fit Telegram limit</i>")
+            kept.append(trunc_note)
             break
         kept.append(line)
         total += add_len
@@ -188,6 +195,8 @@ def format_verdict_reply(
     verdict_result: VerdictResult,
     logged: LoggedCheckResult,
     sharer_name: str,
+    *,
+    max_length: int = MAX_TELEGRAM_MESSAGE_LEN,
 ) -> str:
     """Format a compact, scannable HTML token verdict reply."""
     badge = _VERDICT_BADGE.get(verdict_result.verdict, "⚪")
@@ -240,7 +249,7 @@ def format_verdict_reply(
         )
 
     lines.append("")
-    return _truncate_html_lines(lines, f"<i>{ATTRIBUTION_LINE}</i>")
+    return _truncate_html_lines(lines, f"<i>{ATTRIBUTION_LINE}</i>", max_length=max_length)
 
 
 def format_stats_reply(stats: GroupStats) -> str:

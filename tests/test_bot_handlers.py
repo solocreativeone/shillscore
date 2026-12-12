@@ -36,6 +36,7 @@ class FakeMessage:
         self.sender_chat = None
         self.replies: list[str] = []
         self.reply_calls: list[dict] = []
+        self.photo_calls: list[dict] = []
 
     async def reply_text(
         self,
@@ -50,6 +51,22 @@ class FakeMessage:
                 "text": text,
                 "parse_mode": parse_mode,
                 "disable_web_page_preview": disable_web_page_preview,
+                "reply_markup": reply_markup,
+            }
+        )
+
+    async def reply_photo(
+        self,
+        photo: bytes,
+        caption: str | None = None,
+        parse_mode: str | None = None,
+        reply_markup=None,
+    ):
+        self.photo_calls.append(
+            {
+                "photo": photo,
+                "caption": caption,
+                "parse_mode": parse_mode,
                 "reply_markup": reply_markup,
             }
         )
@@ -111,9 +128,20 @@ def _make_context(service: ShillScoreService, args: list[str] | None = None):
     return SimpleNamespace(application=app, args=args or [])
 
 
-def _mock_coingecko(*, mint_authority="no", freeze_authority="no", name="Bonk"):
+def _mock_coingecko(
+    *,
+    mint_authority="no",
+    freeze_authority="no",
+    name="Bonk",
+    pool_address: str | None = None,
+    ohlcv_list: list | None = None,
+):
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        if "/ohlcv/" in path:
+            if ohlcv_list is None:
+                return httpx.Response(404)
+            return httpx.Response(200, json={"data": {"attributes": {"ohlcv_list": ohlcv_list}}})
         if path.endswith("/info"):
             return httpx.Response(
                 200,
@@ -135,21 +163,15 @@ def _mock_coingecko(*, mint_authority="no", freeze_authority="no", name="Bonk"):
         if path.endswith("/top_holders"):
             return httpx.Response(200, json={"data": {"attributes": {"holders": []}}})
         if path.endswith("/pools"):
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "attributes": {
-                                "name": "BONK / SOL",
-                                "reserve_in_usd": "120000",
-                                "pool_created_at": "2025-01-01T00:00:00Z",
-                                "volume_usd": {"h24": "90000"},
-                            }
-                        }
-                    ]
-                },
-            )
+            pool_attrs = {
+                "name": "BONK / SOL",
+                "reserve_in_usd": "120000",
+                "pool_created_at": "2025-01-01T00:00:00Z",
+                "volume_usd": {"h24": "90000"},
+            }
+            if pool_address is not None:
+                pool_attrs["address"] = pool_address
+            return httpx.Response(200, json={"data": [{"attributes": pool_attrs}]})
         return httpx.Response(
             200,
             json={
@@ -380,6 +402,57 @@ def test_short_and_long_commands_registered_and_work(tmp_path):
             assert "ShillScore Leaderboard" in lb_upd.effective_message.replies[0]
         finally:
             await http_client.aclose()
+
+    asyncio.run(run())
+    db.close()
+
+
+def test_verdict_sends_photo_chart_with_caption_and_falls_back_when_missing(tmp_path):
+    db = Database(str(tmp_path / "chart_bot.db"))
+    candles = [
+        [1765411200, "0.000020", "0.000024", "0.000019", "0.000023", "15000"],
+        [1765412100, "0.000023", "0.000026", "0.000022", "0.000025", "22000"],
+        [1765413000, "0.000025", "0.000027", "0.000024", "0.000026", "18000"],
+    ]
+
+    async def run():
+        # 1. With primary pool OHLCV data -> sends photo + HTML caption
+        http_client, cg = _mock_coingecko(pool_address="PoolBonkSol", ohlcv_list=candles)
+        try:
+            service = ShillScoreService(db, cg)
+            upd = _make_update(
+                chat_id=-500, user_id=1, username="alice", full_name="Alice", text=f"/c {BONK_ADDR}"
+            )
+            await check_command(upd, _make_context(service, args=[BONK_ADDR]))
+            msg = upd.effective_message
+            assert msg.replies == []
+            assert len(msg.photo_calls) == 1
+            photo_call = msg.photo_calls[0]
+            assert photo_call["photo"].startswith(b"\x89PNG\r\n\x1a\n")
+            assert photo_call["parse_mode"] == ParseMode.HTML
+            assert photo_call["reply_markup"] is not None
+            assert len(photo_call["reply_markup"].inline_keyboard[0]) == 3
+            assert len(photo_call["caption"]) <= 1024
+            assert "Verdict: PASS" in photo_call["caption"]
+            assert ATTRIBUTION_LINE in photo_call["caption"]
+        finally:
+            await http_client.aclose()
+
+        # 2. Missing OHLCV data -> falls back to text-only reply without image
+        http_client2, cg2 = _mock_coingecko(pool_address="PoolBonkSol", ohlcv_list=None)
+        try:
+            service2 = ShillScoreService(db, cg2)
+            upd2 = _make_update(
+                chat_id=-501, user_id=2, username="bob", full_name="Bob", text=f"/c {BONK_ADDR}"
+            )
+            await check_command(upd2, _make_context(service2, args=[BONK_ADDR]))
+            msg2 = upd2.effective_message
+            assert msg2.photo_calls == []
+            assert len(msg2.replies) == 1
+            assert "Verdict: PASS" in msg2.replies[0]
+            assert ATTRIBUTION_LINE in msg2.replies[0]
+        finally:
+            await http_client2.aclose()
 
     asyncio.run(run())
     db.close()

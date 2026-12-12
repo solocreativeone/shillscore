@@ -20,6 +20,18 @@ class CoinGeckoAPIError(RuntimeError):
 
 
 @dataclass(frozen=True)
+class OHLCVCandle:
+    """Single OHLCV candle returned by CoinGecko's onchain pool OHLCV endpoint."""
+
+    timestamp: int
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float
+
+
+@dataclass(frozen=True)
 class TokenSnapshot:
     """Normalized onchain snapshot for a Solana token."""
 
@@ -180,6 +192,65 @@ class CoinGeckoClient:
             return None
         attrs = ((payload.get("data") or {}).get("attributes")) or {}
         return _parse_float(attrs.get("price_usd"), allow_zero=False)
+
+    async def fetch_pool_ohlcv(
+        self,
+        pool_address: str,
+        *,
+        token_address: str | None = None,
+        timeframe: str = "minute",
+        aggregate: int = 15,
+        limit: int = 96,
+        currency: str = "usd",
+    ) -> list[OHLCVCandle]:
+        """Fetch OHLCV candles for a Solana pool from /pools/{pool}/ohlcv/{timeframe}."""
+        if not pool_address:
+            return []
+
+        params: dict[str, Any] = {
+            "aggregate": aggregate,
+            "limit": limit,
+            "currency": currency,
+            "include_empty_intervals": "true",
+        }
+        if token_address:
+            params["token"] = token_address
+
+        try:
+            payload, _err = await self._request_json(
+                f"/onchain/networks/{self.NETWORK}/pools/{pool_address}/ohlcv/{timeframe}",
+                params=params,
+            )
+        except CoinGeckoAPIError:
+            return []
+
+        attrs = _extract_attributes(payload)
+        raw_list = attrs.get("ohlcv_list")
+        if not isinstance(raw_list, list):
+            return []
+
+        by_ts: dict[int, OHLCVCandle] = {}
+        for row in raw_list:
+            if not isinstance(row, (list, tuple)) or len(row) < 6:
+                continue
+            ts = _parse_int(row[0])
+            op = _parse_float(row[1], allow_zero=False)
+            hi = _parse_float(row[2], allow_zero=False)
+            lo = _parse_float(row[3], allow_zero=False)
+            cl = _parse_float(row[4], allow_zero=False)
+            vol = _parse_float(row[5])
+            if ts is None or op is None or hi is None or lo is None or cl is None:
+                continue
+            by_ts[ts] = OHLCVCandle(
+                timestamp=ts,
+                open=op,
+                high=hi,
+                low=lo,
+                close=cl,
+                volume=vol if vol is not None else 0.0,
+            )
+
+        return [by_ts[ts] for ts in sorted(by_ts)]
 
     async def fetch_token_snapshot(
         self,

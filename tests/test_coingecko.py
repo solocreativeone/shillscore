@@ -329,3 +329,50 @@ def test_auth_error_raises_coingecko_api_error():
 
     with pytest.raises(CoinGeckoAPIError):
         asyncio.run(run())
+
+
+def test_fetch_pool_ohlcv_sorts_filters_and_handles_missing():
+    captured_params = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/ohlcv/" in request.url.path:
+            captured_params.update(dict(request.url.params))
+            if "PoolMissing" in request.url.path:
+                return httpx.Response(404)
+            if "PoolForbidden" in request.url.path:
+                return httpx.Response(403)
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "attributes": {
+                            "ohlcv_list": [
+                                [1765412100, "1.05", "1.10", "1.02", "1.08", "2500.5"],
+                                [1765411200, 1.00, 1.06, 0.99, 1.05, 1200.0],
+                                [1765410300, 0.0, 1.0, 0.9, 1.0, 100.0],  # invalid zero open -> skipped
+                                ["bad"],  # malformed -> skipped
+                            ]
+                        }
+                    }
+                },
+            )
+        return httpx.Response(404)
+
+    async def run():
+        async with _make_mock_client(handler) as http_client:
+            cg = CoinGeckoClient("test-key", client=http_client)
+            candles = await cg.fetch_pool_ohlcv("PoolMain", token_address=TOKEN_ADDR)
+            missing = await cg.fetch_pool_ohlcv("PoolMissing", token_address=TOKEN_ADDR)
+            forbidden = await cg.fetch_pool_ohlcv("PoolForbidden", token_address=TOKEN_ADDR)
+            return candles, missing, forbidden
+
+    candles, missing, forbidden = asyncio.run(run())
+    assert len(candles) == 2
+    assert [c.timestamp for c in candles] == [1765411200, 1765412100]
+    assert candles[0].open == pytest.approx(1.00)
+    assert candles[1].close == pytest.approx(1.08)
+    assert captured_params["token"] == TOKEN_ADDR
+    assert captured_params["currency"] == "usd"
+    assert captured_params["aggregate"] == "15"
+    assert missing == []
+    assert forbidden == []

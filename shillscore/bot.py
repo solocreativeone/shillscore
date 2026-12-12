@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from telegram import BotCommand, InlineKeyboardMarkup, Message, Update
@@ -19,11 +20,13 @@ from telegram.ext import (
     filters,
 )
 
+from shillscore.chart import render_price_chart
 from shillscore.coingecko import CoinGeckoAPIError, CoinGeckoClient
 from shillscore.config import Config
 from shillscore.db import Database
 from shillscore.formatting import (
     ATTRIBUTION_LINE,
+    MAX_TELEGRAM_CAPTION_LEN,
     build_help_keyboard,
     build_leaderboard_keyboard,
     build_stats_keyboard,
@@ -67,6 +70,15 @@ def _extract_sharer_identity(update: Update) -> tuple[int, str | None, str]:
     return chat_id, None, "Anonymous"
 
 
+@dataclass(frozen=True)
+class VerdictReplyPayload:
+    """Formatted verdict text/caption and optional price chart PNG bytes."""
+
+    text: str
+    caption: str
+    chart_png: bytes | None = None
+
+
 class ShillScoreService:
     """Core token check, logging, stats, and leaderboard orchestration."""
 
@@ -74,7 +86,7 @@ class ShillScoreService:
         self.db = db
         self.coingecko = coingecko
 
-    async def check_and_record(
+    async def check_and_record_with_chart(
         self,
         *,
         chat_id: int,
@@ -84,8 +96,8 @@ class ShillScoreService:
         sharer_username: str | None,
         sharer_display_name: str,
         token_address: str,
-    ) -> str:
-        """Fetch CoinGecko data, evaluate rules, log to SQLite, and format reply."""
+    ) -> VerdictReplyPayload:
+        """Fetch CoinGecko data, evaluate rules, log to SQLite, and render chart if available."""
         snapshot = await self.coingecko.fetch_token_snapshot(token_address)
         verdict_result = evaluate_snapshot(snapshot)
         logged = self.db.log_token_check(
@@ -108,7 +120,58 @@ class ShillScoreService:
             mint_authority=snapshot.mint_authority,
             freeze_authority=snapshot.freeze_authority,
         )
-        return format_verdict_reply(snapshot, verdict_result, logged, sharer_display_name)
+        text = format_verdict_reply(snapshot, verdict_result, logged, sharer_display_name)
+        caption = format_verdict_reply(
+            snapshot,
+            verdict_result,
+            logged,
+            sharer_display_name,
+            max_length=MAX_TELEGRAM_CAPTION_LEN,
+        )
+
+        chart_png: bytes | None = None
+        if snapshot.found and snapshot.primary_pool_address:
+            try:
+                candles = await self.coingecko.fetch_pool_ohlcv(
+                    snapshot.primary_pool_address,
+                    token_address=token_address,
+                )
+                if len(candles) >= 2:
+                    chart_png = render_price_chart(
+                        candles,
+                        verdict=verdict_result.verdict,
+                        symbol=snapshot.symbol,
+                        pool_name=snapshot.primary_pool_name,
+                        token_address=token_address,
+                    )
+            except Exception:
+                logger.warning("Failed to render price chart for %s", token_address, exc_info=True)
+                chart_png = None
+
+        return VerdictReplyPayload(text=text, caption=caption, chart_png=chart_png)
+
+    async def check_and_record(
+        self,
+        *,
+        chat_id: int,
+        chat_type: str,
+        message_id: int | None,
+        sharer_user_id: int,
+        sharer_username: str | None,
+        sharer_display_name: str,
+        token_address: str,
+    ) -> str:
+        """Fetch CoinGecko data, evaluate rules, log to SQLite, and format text reply."""
+        payload = await self.check_and_record_with_chart(
+            chat_id=chat_id,
+            chat_type=chat_type,
+            message_id=message_id,
+            sharer_user_id=sharer_user_id,
+            sharer_username=sharer_username,
+            sharer_display_name=sharer_display_name,
+            token_address=token_address,
+        )
+        return payload.text
 
 
 def _get_service(context: ContextTypes.DEFAULT_TYPE) -> ShillScoreService:
@@ -127,6 +190,26 @@ async def _reply(
         disable_web_page_preview=True,
         reply_markup=reply_markup,
     )
+
+
+async def _reply_photo(
+    message: Message,
+    photo: bytes,
+    caption: str,
+    *,
+    fallback_text: str,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    try:
+        await message.reply_photo(
+            photo=photo,
+            caption=caption,
+            parse_mode=ParseMode.HTML,
+            reply_markup=reply_markup,
+        )
+    except Exception:
+        logger.warning("Failed to send verdict photo, falling back to text", exc_info=True)
+        await _reply(message, fallback_text, reply_markup=reply_markup)
 
 
 async def _send_typing(update: Update) -> None:
@@ -271,7 +354,7 @@ async def _process_addresses(
         escaped_addr = html.escape(addr, quote=False)
         markup: InlineKeyboardMarkup | None = None
         try:
-            reply_text = await service.check_and_record(
+            payload = await service.check_and_record_with_chart(
                 chat_id=int(chat.id),
                 chat_type=str(chat.type),
                 message_id=int(msg.message_id) if msg.message_id is not None else None,
@@ -283,17 +366,29 @@ async def _process_addresses(
             markup = build_token_keyboard(addr)
         except CoinGeckoAPIError as exc:
             logger.error("CoinGecko API error checking %s: %s", addr, exc)
-            reply_text = (
+            err_text = (
                 f"⚠️ Could not check token <code>{escaped_addr}</code>: CoinGecko API authentication "
                 f"or plan error (HTTP {exc.status_code}).\n\n<i>{ATTRIBUTION_LINE}</i>"
             )
+            payload = VerdictReplyPayload(text=err_text, caption=err_text)
         except Exception:
             logger.exception("Unexpected error checking token %s", addr)
-            reply_text = (
+            err_text = (
                 f"⚠️ Unexpected error while checking token <code>{escaped_addr}</code>. "
                 f"Please try again shortly.\n\n<i>{ATTRIBUTION_LINE}</i>"
             )
-        await _reply(msg, reply_text, reply_markup=markup)
+            payload = VerdictReplyPayload(text=err_text, caption=err_text)
+
+        if payload.chart_png is not None and hasattr(msg, "reply_photo"):
+            await _reply_photo(
+                msg,
+                payload.chart_png,
+                payload.caption,
+                fallback_text=payload.text,
+                reply_markup=markup,
+            )
+        else:
+            await _reply(msg, payload.text, reply_markup=markup)
 
     if len(addresses) > MAX_ADDRESSES_PER_MESSAGE:
         await _reply(

@@ -11,6 +11,7 @@ from shillscore.db import (
 )
 from shillscore.formatting import (
     ATTRIBUTION_LINE,
+    MAX_TELEGRAM_CAPTION_LEN,
     format_help_message,
     format_leaderboard_reply,
     format_stats_reply,
@@ -172,3 +173,31 @@ def test_no_em_dashes_across_all_reply_formatters():
     lb_reply = format_leaderboard_reply(lb)
     assert "—" not in lb_reply
     assert lb_reply.splitlines()[-2] == ""
+
+
+def test_format_verdict_reply_caption_respects_telegram_caption_limit():
+    long_auth = "2Wm8k9AuthorityAddress1111111111111111111111"
+    snap = _sample_snapshot(
+        name="Extremely Long Solana Token Name " * 5,
+        primary_pool_name="LONGTOKEN / SOL (Raydium Concentrated Liquidity)",
+        mint_authority=long_auth,
+        freeze_authority=long_auth,
+    )
+    verdict = evaluate_snapshot(snap)
+    logged = LoggedCheckResult(
+        check_id=3,
+        is_first_group_call=True,
+        original_sharer_name=None,
+        original_called_at=None,
+    )
+
+    caption = format_verdict_reply(
+        snap,
+        verdict,
+        logged,
+        "A Very Long Display Name For Testing",
+        max_length=MAX_TELEGRAM_CAPTION_LEN,
+    )
+    assert len(caption) <= MAX_TELEGRAM_CAPTION_LEN
+    assert len(caption) <= 1024
+    assert caption.endswith(f"<i>{ATTRIBUTION_LINE}</i>")
