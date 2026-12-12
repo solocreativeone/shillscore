@@ -110,6 +110,7 @@ class ShillScoreService:
             token_address=token_address,
             token_symbol=snapshot.symbol,
             token_name=snapshot.name,
+            gt_score=snapshot.gt_score,
             verdict=verdict_result.verdict,
             reasons=verdict_result.reasons,
             liquidity_usd=snapshot.liquidity_usd,

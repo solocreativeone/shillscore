@@ -232,6 +232,9 @@ def format_verdict_reply(
         else:
             lines.append(f"{icon} {_esc(check.reason)}")
 
+    if snapshot.gt_score is not None:
+        lines.append(f"ℹ️ <b>GT Score (CoinGecko):</b> {round(snapshot.gt_score)}/100")
+
     if verdict_result.missing_count > 0 and verdict_result.verdict != "AVOID":
         lines.append("<i>⚠️ Incomplete data: missing or unknown metrics prevent a PASS verdict.</i>")
 

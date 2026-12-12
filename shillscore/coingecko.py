@@ -40,6 +40,7 @@ class TokenSnapshot:
     name: str | None = None
     symbol: str | None = None
     price_usd: float | None = None
+    gt_score: float | None = None
     price_change_24h_pct: float | None = None
     liquidity_usd: float | None = None
     volume_24h_usd: float | None = None
@@ -309,6 +310,9 @@ class CoinGeckoClient:
         name = _clean_str(token_attrs.get("name")) or _clean_str(info_attrs.get("name"))
         symbol = _clean_str(token_attrs.get("symbol")) or _clean_str(info_attrs.get("symbol"))
         price_usd = _parse_float(token_attrs.get("price_usd"), allow_zero=False)
+        gt_score = _parse_float(info_attrs.get("gt_score"))
+        if gt_score is not None and gt_score > 100:
+            gt_score = None
 
         # Parse pools for oldest pool creation age and primary pool display metadata.
         primary_pool_attrs: dict[str, Any] | None = None
@@ -390,6 +394,7 @@ class CoinGeckoClient:
             name=name,
             symbol=symbol,
             price_usd=price_usd,
+            gt_score=gt_score,
             price_change_24h_pct=price_change_24h_pct,
             liquidity_usd=liquidity_usd,
             volume_24h_usd=volume_24h_usd,

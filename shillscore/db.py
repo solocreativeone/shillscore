@@ -163,6 +163,7 @@ class Database:
                     token_address TEXT NOT NULL,
                     token_symbol TEXT,
                     token_name TEXT,
+                    gt_score REAL,
                     verdict TEXT NOT NULL,
                     reasons_json TEXT NOT NULL,
                     liquidity_usd REAL,
@@ -209,6 +210,8 @@ class Database:
             for col_name in ("mint_authority", "freeze_authority"):
                 if col_name not in cols:
                     self._conn.execute(f"ALTER TABLE token_checks ADD COLUMN {col_name} TEXT;")
+            if "gt_score" not in cols:
+                self._conn.execute("ALTER TABLE token_checks ADD COLUMN gt_score REAL;")
 
     def close(self) -> None:
         with self._lock:
@@ -226,6 +229,7 @@ class Database:
         token_address: str,
         token_symbol: str | None,
         token_name: str | None,
+        gt_score: float | None = None,
         verdict: str,
         reasons: tuple[str, ...] | list[str],
         liquidity_usd: float | None,
@@ -272,6 +276,7 @@ class Database:
                         chat_id, chat_type, message_id,
                         sharer_user_id, sharer_username, sharer_display_name,
                         token_address, token_symbol, token_name,
+                        gt_score,
                         verdict, reasons_json,
                         liquidity_usd, volume_24h_usd, pool_age_hours, top10_holders_pct,
                         mint_authority, freeze_authority,
@@ -279,7 +284,7 @@ class Database:
                         created_at,
                         recheck_1h_due_at, recheck_1h_status,
                         recheck_24h_due_at, recheck_24h_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending')
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending')
                     """,
                     (
                         chat_id,
@@ -291,6 +296,7 @@ class Database:
                         token_address,
                         token_symbol,
                         token_name,
+                        gt_score,
                         verdict,
                         reasons_json,
                         liquidity_usd,

@@ -1,5 +1,6 @@
 """Tests for SQLite persistence, pending rechecks across restarts, /stats, and ShillScore."""
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -29,6 +30,7 @@ def _log_call(
         token_address=token_address,
         token_symbol=token_symbol,
         token_name=token_symbol,
+        gt_score=59.32,
         verdict=verdict,
         reasons=["ok"],
         liquidity_usd=100_000.0,
@@ -52,12 +54,45 @@ def test_first_share_per_group_rule(tmp_path):
 
     assert res1.is_first_group_call is True
     assert res1.original_sharer_name is None
+    stored_score = db._conn.execute(
+        "SELECT gt_score FROM token_checks WHERE id = ?", (res1.check_id,)
+    ).fetchone()[0]
+    assert stored_score == pytest.approx(59.32)
 
     assert res2.is_first_group_call is False
     assert res2.original_sharer_name == "Alice"
 
     assert res3.is_first_group_call is True
     db.close()
+
+
+def test_existing_database_migrates_gt_score_column(tmp_path):
+    db_path = str(tmp_path / "migration.db")
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        """
+        CREATE TABLE token_checks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            chat_id INTEGER NOT NULL,
+            token_address TEXT NOT NULL,
+            is_first_group_call INTEGER NOT NULL DEFAULT 0,
+            recheck_1h_status TEXT NOT NULL DEFAULT 'pending',
+            recheck_1h_due_at TEXT NOT NULL,
+            recheck_24h_status TEXT NOT NULL DEFAULT 'pending',
+            recheck_24h_due_at TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    connection.close()
+
+    migrated = Database(db_path)
+    columns = {
+        row[1]
+        for row in migrated._conn.execute("PRAGMA table_info(token_checks)").fetchall()
+    }
+    assert "gt_score" in columns
+    migrated.close()
 
 
 def test_pending_rechecks_survive_restart(tmp_path):

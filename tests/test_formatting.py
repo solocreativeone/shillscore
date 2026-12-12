@@ -63,6 +63,7 @@ def test_format_verdict_reply_uses_exact_metric_names_and_scannable_layout():
     assert "<b>Top-10 Holders (% Supply):</b>" in reply
     assert "<b>Mint Authority:</b>" in reply
     assert "<b>Freeze Authority:</b>" in reply
+    assert "GT Score (CoinGecko):" not in reply
 
     # One line per metric inside Safety Checks, with blank-line spacing around sections
     checks_idx = lines.index("<b>Safety Checks</b>")
@@ -72,6 +73,18 @@ def test_format_verdict_reply_uses_exact_metric_names_and_scannable_layout():
     assert all(line.startswith("✅ <b>") for line in metric_lines)
     assert lines[-2] == ""
     assert lines[-1] == f"<i>{ATTRIBUTION_LINE}</i>"
+
+
+def test_gt_score_is_display_only_and_rounded():
+    snap = _sample_snapshot(gt_score=59.32)
+    verdict = evaluate_snapshot(snap)
+    without_score = evaluate_snapshot(_sample_snapshot())
+    logged = LoggedCheckResult(1, True, None, None)
+
+    reply = format_verdict_reply(snap, verdict, logged, "Alice")
+
+    assert verdict == without_score
+    assert "<b>GT Score (CoinGecko):</b> 59/100" in reply
 
 
 def test_format_help_message_uses_exact_metric_names_and_no_em_dashes():
@@ -182,6 +195,7 @@ def test_format_verdict_reply_caption_respects_telegram_caption_limit():
         primary_pool_name="LONGTOKEN / SOL (Raydium Concentrated Liquidity)",
         mint_authority=long_auth,
         freeze_authority=long_auth,
+        gt_score=59.32,
     )
     verdict = evaluate_snapshot(snap)
     logged = LoggedCheckResult(

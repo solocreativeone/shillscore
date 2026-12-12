@@ -10,6 +10,7 @@ Built during the hackathon from 1 Dec 2026.
 
 - **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>` (`/c`).
 - **Fixed, Transparent Rules**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority**. Missing data never counts as `PASS`.
+- **CoinGecko GT Score**: Shows the token's GT Score in Safety Checks when available and stores it with the check in SQLite. It is display only and does not affect the verdict.
 - **Persistent 1h & 24h Rechecks**: All checks, entry prices, and pending 1h/24h recheck deadlines are stored in SQLite (`data/shillscore.db` by default) and automatically resume after bot restarts.
 - **Per-Group `/stats` & `/leaderboard` (ShillScore)**: Every group/chat has isolated statistics and a **ShillScore** leaderboard.
 - **Price Chart Photo & Verdict Stamp**: Fetches primary-pool OHLCV candles from CoinGecko, renders a candlestick/price chart via Pillow with a large semi-transparent `PASS` / `CAUTION` / `AVOID` stamp and a `Data by CoinGecko API` footer strip, and sends it with the verdict as the caption (falling back to text-only if chart data is missing).
@@ -86,7 +87,7 @@ ShillScore queries the **CoinGecko Pro / Onchain API** (`https://pro-api.coingec
 1. `GET /onchain/networks/solana/tokens/{address}`  
    Fetches token `name`, `symbol`, `price_usd`, `total_reserve_in_usd` (used for **Token Liquidity (Total Reserve)**), and `volume_usd.h24` (used for **Token 24h Volume**). Both liquidity and 24h volume share the same token-level scope.
 2. `GET /onchain/networks/solana/tokens/{address}/info`  
-   Fetches `holders.count`, `holders.distribution_percentage.top_10`, `mint_authority`, and `freeze_authority` (from `data.attributes`).
+   Fetches `gt_score`, `holders.count`, `holders.distribution_percentage.top_10`, `mint_authority`, and `freeze_authority` (from `data.attributes`). The optional GT Score is shown as a rounded whole number out of 100 in Safety Checks and does not affect verdict evaluation.
 3. `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=10` *(Analyst plan+)*  
    Fallback source to sum top-10 holder percentages if `distribution_percentage.top_10` is absent.
 4. `GET /onchain/networks/solana/tokens/{address}/pools?page=1`  
@@ -155,6 +156,7 @@ Each token is evaluated on four token/pool/holder metrics plus two Solana author
 - **Solana only**: Address validation and CoinGecko queries target Solana (`network = "solana"`).
 - **Per-message address cap**: Passive message scanning processes at most 3 unique token addresses per message (`MAX_ADDRESSES_PER_MESSAGE = 3`).
 - **CoinGecko API dependency**: All price, pool, holder, and authority data comes from CoinGecko's Analyst/Pro Onchain API (no direct Solana RPC fallback). Missing or unindexed tokens cannot score `PASS`.
+- **Logging and credentials**: `httpx`, `httpcore`, and `telegram` logs are limited to `WARNING`; log output redacts Telegram bot tokens and CoinGecko API key values.
 - **Token-level liquidity & page-1 pools**: **Token Liquidity (Total Reserve)** (`total_reserve_in_usd`) and **Token 24h Volume** (`volume_usd.h24`) come from the token endpoint, while **Oldest Pool Age** and the **Primary Pool** display name/chart pool are derived from the pools returned on page 1 of `/tokens/{address}/pools`.
 - **Chart availability**: Price charts require at least 2 OHLCV candles from the primary pool; if OHLCV data is missing or unavailable, the bot sends the text verdict without an image.
 - **Recheck timing & retries**: 1h and 24h rechecks run only while the bot is running (polling SQLite every `RECHECK_POLL_SECONDS`, up to 50 due tasks per pass, max 3 attempts per horizon). Tokens that cannot be priced after 3 attempts or lacked a valid entry price are marked `unresolved`.
