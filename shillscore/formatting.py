@@ -153,10 +153,10 @@ def format_help_message() -> str:
         "<i>Solana token safety checker &amp; group call leaderboard</i>\n\n"
         "<b>How to Use</b>\n"
         "Paste any Solana token address or DEX link in chat, or run:\n"
-        "• /check <code>&lt;address&gt;</code> — Scan a token\n"
-        "• /stats — Group verdicts &amp; 1h/24h outcomes\n"
-        "• /leaderboard — Group <b>ShillScore</b> rankings\n"
-        "• /help — Show this guide\n\n"
+        "• /check (or /c) <code>&lt;address&gt;</code>: Scan a token\n"
+        "• /stats (or /s): Group verdicts &amp; 1h/24h outcomes\n"
+        "• /leaderboard (or /lb): Group <b>ShillScore</b> rankings\n"
+        "• /help (or /h): Show this guide\n\n"
         "<b>Verdict Rules</b>\n"
         "🟢 PASS  •  🟡 CAUTION  •  🔴 AVOID\n"
         "<i>Missing or unknown data never counts as PASS.</i>\n"
@@ -167,7 +167,7 @@ def format_help_message() -> str:
         f"• <b>Top-10 Holders (% Supply):</b> 🟢 ≤{TOP10_HOLDERS_PASS_MAX_PCT:.0f}% | 🟡 ≤{TOP10_HOLDERS_CAUTION_MAX_PCT:.0f}% | 🔴 &gt;{TOP10_HOLDERS_CAUTION_MAX_PCT:.0f}%\n"
         "• <b>Mint Authority:</b> 🟢 revoked | 🟡 active / unknown\n"
         "• <b>Freeze Authority:</b> 🟢 revoked | 🟡 active / unknown"
-        "</blockquote>\n"
+        "</blockquote>\n\n"
         "🏆 <b>ShillScore</b> = median 24h return of first-share calls in this group "
         f"<i>(min {MIN_RANKED_RESOLVED_CALLS} resolved calls to rank)</i>.\n\n"
         f"<i>{ATTRIBUTION_LINE}</i>"
@@ -175,9 +175,9 @@ def format_help_message() -> str:
 
 
 def format_usage_check_message() -> str:
-    """Return /check usage prompt."""
+    """Return /check and /c usage prompt."""
     return (
-        "Usage: <code>/check &lt;solana_token_address&gt;</code>\n"
+        "Usage: <code>/check &lt;solana_token_address&gt;</code> (or <code>/c &lt;address&gt;</code>)\n"
         "Example: <code>/check DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263</code>\n\n"
         f"<i>{ATTRIBUTION_LINE}</i>"
     )
@@ -199,18 +199,18 @@ def format_verdict_reply(
     token_label = " ".join(title_parts) if title_parts else "<b>Unknown Token</b>"
 
     meta_parts = [f"💵 Entry: <b>{_esc(_fmt_price(snapshot.price_usd))}</b>"]
-    if snapshot.primary_pool_name:
-        meta_parts.append(f"🏊 Primary Pool: <b>{_esc(snapshot.primary_pool_name)}</b>")
     if snapshot.holders_count is not None:
         meta_parts.append(f"👥 Holders: <b>{snapshot.holders_count:,}</b>")
 
     lines = [
-        f"{badge} <b>Verdict: {verdict_result.verdict}</b> — {token_label}",
+        f"{badge} <b>Verdict: {verdict_result.verdict}</b> - {token_label}",
         f"<code>{_esc(snapshot.address)}</code>",
-        "  •  ".join(meta_parts),
-        "",
-        "<b>Safety Checks</b>",
+        " • ".join(meta_parts),
     ]
+    if snapshot.primary_pool_name:
+        lines.append(f"🏊 Primary Pool: <b>{_esc(snapshot.primary_pool_name)}</b>")
+
+    lines.extend(["", "<b>Safety Checks</b>"])
 
     if not snapshot.found:
         lines.append("⛔ Token not found on CoinGecko Solana Onchain API.")
@@ -229,16 +229,17 @@ def format_verdict_reply(
     lines.append("")
     if logged.is_first_group_call:
         lines.append(
-            f"📌 <b>First group call</b> recorded for <b>{_esc(sharer_name)}</b> "
+            f"📌 <b>First group call</b> by <b>{_esc(sharer_name)}</b> "
             "(rechecking at 1h &amp; 24h)"
         )
     else:
         orig = _esc(logged.original_sharer_name or "another user")
         lines.append(
-            f"ℹ️ Already called in this group by <b>{orig}</b> — "
+            f"ℹ️ Already called in this group by <b>{orig}</b>, "
             "not counted as a new ShillScore call"
         )
 
+    lines.append("")
     return _truncate_html_lines(lines, f"<i>{ATTRIBUTION_LINE}</i>")
 
 
@@ -248,7 +249,7 @@ def format_stats_reply(stats: GroupStats) -> str:
         return (
             "📊 <b>Group Stats (This Group)</b>\n\n"
             "No token checks logged in this group yet.\n"
-            "Paste a Solana token address or run <code>/check &lt;address&gt;</code>.\n\n"
+            "Paste a Solana token address or run <code>/check &lt;address&gt;</code> (or <code>/c</code>).\n\n"
             f"<i>{ATTRIBUTION_LINE}</i>"
         )
 
@@ -274,9 +275,11 @@ def format_stats_reply(stats: GroupStats) -> str:
         lines.append(f"{badge} <b>{vs.verdict}</b> ({vs.count})")
         lines.append(
             f"   1h: <b>{_esc(_fmt_return(vs.median_1h_pct))}</b> "
-            f"({vs.resolved_1h} res / {vs.pending_1h} pend / {vs.unresolved_1h} unres) | "
-            f"24h: <b>{_esc(_fmt_return(vs.median_24h_pct))}</b> "
-            f"({vs.resolved_24h} res / {vs.pending_24h} pend / {vs.unresolved_24h} unres)"
+            f"({vs.resolved_1h} res, {vs.pending_1h} pend, {vs.unresolved_1h} unres)"
+        )
+        lines.append(
+            f"   24h: <b>{_esc(_fmt_return(vs.median_24h_pct))}</b> "
+            f"({vs.resolved_24h} res, {vs.pending_24h} pend, {vs.unresolved_24h} unres)"
         )
 
     if stats.unresolved_24h_tokens:
@@ -284,7 +287,7 @@ def format_stats_reply(stats: GroupStats) -> str:
         lines.append(f"<b>⚠️ Unresolved 24h Tokens ({len(stats.unresolved_24h_tokens)})</b>")
         for tok in stats.unresolved_24h_tokens[:10]:
             lines.append(
-                f"• <code>{_esc(tok.label)}</code> [{_esc(tok.verdict)}] — by {_esc(tok.sharer_display_name)}"
+                f"• <code>{_esc(tok.label)}</code> [{_esc(tok.verdict)}], by {_esc(tok.sharer_display_name)}"
             )
         if len(stats.unresolved_24h_tokens) > 10:
             lines.append(f"• <i>…and {len(stats.unresolved_24h_tokens) - 10} more unresolved</i>")
@@ -299,7 +302,7 @@ def _format_user_call_summary(user: UserShillScore) -> list[str]:
         f"({user.resolved_calls} res, {user.pending_calls} pend, {user.unresolved_calls} unres)"
     )
     score_str = _esc(_fmt_return(user.shill_score_pct))
-    out = [f"<b>{_esc(user.display_name)}</b> — ShillScore: <b>{score_str}</b> | {counts}"]
+    out = [f"<b>{_esc(user.display_name)}</b>: ShillScore <b>{score_str}</b> | {counts}"]
     if user.unresolved_tokens:
         joined = ", ".join(_esc(t) for t in user.unresolved_tokens[:5])
         extra = f" (+{len(user.unresolved_tokens) - 5} more)" if len(user.unresolved_tokens) > 5 else ""
@@ -351,6 +354,7 @@ def format_leaderboard_reply(leaderboard: GroupLeaderboard) -> str:
 
     lines.append("")
     lines.append(
-        f"Calls: <b>{leaderboard.total_calls}</b>  •  Unresolved 24h: <b>{leaderboard.total_unresolved}</b>"
+        f"Calls: <b>{leaderboard.total_calls}</b> • Unresolved 24h: <b>{leaderboard.total_unresolved}</b>"
     )
+    lines.append("")
     return _truncate_html_lines(lines, f"<i>{ATTRIBUTION_LINE}</i>")

@@ -88,10 +88,12 @@ def test_active_mint_or_freeze_authority_caps_at_caution():
     res_mint = evaluate_snapshot(_snap(mint_authority="yes"))
     assert res_mint.verdict == "CAUTION"
     assert any("Mint Authority" in r and "active" in r for r in res_mint.reasons)
+    assert all("—" not in r for r in res_mint.reasons)
 
     res_freeze = evaluate_snapshot(_snap(freeze_authority="2Wm8k9AuthorityAddress1111111111111111111111"))
     assert res_freeze.verdict == "CAUTION"
     assert any("Freeze Authority" in r and "active" in r for r in res_freeze.reasons)
+    assert all("—" not in r for r in res_freeze.reasons)
 
     # Active authority must NOT upgrade an AVOID metric to CAUTION
     res_avoid = evaluate_snapshot(_snap(liquidity_usd=500.0, mint_authority="yes"))

@@ -6,10 +6,12 @@ from types import SimpleNamespace
 import httpx
 from telegram.constants import ParseMode
 from telegram.error import BadRequest
+from telegram.ext import CommandHandler
 
 from shillscore.bot import (
     SERVICE_KEY,
     ShillScoreService,
+    build_application,
     check_command,
     handle_text_message,
     leaderboard_command,
@@ -18,6 +20,7 @@ from shillscore.bot import (
     view_callback_handler,
 )
 from shillscore.coingecko import CoinGeckoClient
+from shillscore.config import Config
 from shillscore.db import Database
 from shillscore.formatting import ATTRIBUTION_LINE
 
@@ -324,6 +327,57 @@ def test_active_authority_caps_bot_reply_at_caution_and_escapes_html(tmp_path):
             assert "Bonk &lt;Pro &amp; Safe&gt;" in reply
             assert "Eve &lt;Admin&gt;" in reply
             assert ATTRIBUTION_LINE in reply
+        finally:
+            await http_client.aclose()
+
+    asyncio.run(run())
+    db.close()
+
+
+def test_short_and_long_commands_registered_and_work(tmp_path):
+    db = Database(str(tmp_path / "short_cmds.db"))
+
+    async def run():
+        http_client, cg = _mock_coingecko()
+        try:
+            app = build_application(
+                Config(telegram_bot_token="123456:TESTTOKEN", coingecko_api_key="test-key"),
+                db=db,
+                coingecko=cg,
+            )
+            cmd_handlers = [h for h in app.handlers[0] if isinstance(h, CommandHandler)]
+            registered = {cmd: h.callback for h in cmd_handlers for cmd in h.commands}
+
+            assert registered["start"] is start_or_help_command
+            assert registered["help"] is start_or_help_command
+            assert registered["h"] is start_or_help_command
+            assert registered["check"] is check_command
+            assert registered["c"] is check_command
+            assert registered["stats"] is stats_command
+            assert registered["s"] is stats_command
+            assert registered["leaderboard"] is leaderboard_command
+            assert registered["lb"] is leaderboard_command
+
+            service = app.bot_data[SERVICE_KEY]
+
+            h_upd = _make_update(chat_id=-400, user_id=1, username="alice", full_name="Alice", text="/h")
+            await registered["h"](h_upd, _make_context(service))
+            assert "Verdict Rules" in h_upd.effective_message.replies[0]
+            assert "/c" in h_upd.effective_message.replies[0]
+
+            c_upd = _make_update(
+                chat_id=-400, user_id=1, username="alice", full_name="Alice", text=f"/c {BONK_ADDR}"
+            )
+            await registered["c"](c_upd, _make_context(service, args=[BONK_ADDR]))
+            assert "Verdict: PASS" in c_upd.effective_message.replies[0]
+
+            s_upd = _make_update(chat_id=-400, user_id=1, username="alice", full_name="Alice", text="/s")
+            await registered["s"](s_upd, _make_context(service))
+            assert "Checks: <b>1</b>" in s_upd.effective_message.replies[0]
+
+            lb_upd = _make_update(chat_id=-400, user_id=1, username="alice", full_name="Alice", text="/lb")
+            await registered["lb"](lb_upd, _make_context(service))
+            assert "ShillScore Leaderboard" in lb_upd.effective_message.replies[0]
         finally:
             await http_client.aclose()
 

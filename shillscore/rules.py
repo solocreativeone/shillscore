@@ -52,7 +52,7 @@ def _fmt_usd(value: float) -> str:
 
 def _fmt_hours(hours: float) -> str:
     if hours >= 48:
-        return f"{hours / 24:.1f}d ({hours:.1f}h)"
+        return f"{hours / 24:.1f}d"
     return f"{hours:.1f}h"
 
 
@@ -87,16 +87,13 @@ def _eval_min_threshold(
             name=name,
             status="CAUTION",
             value=value,
-            reason=(
-                f"{name}: {formatter(value)} "
-                f"(below {formatter(pass_min)} PASS, >= {formatter(caution_min)})"
-            ),
+            reason=f"{name}: {formatter(value)} (below {formatter(pass_min)} PASS)",
         )
     return MetricCheck(
         name=name,
         status="AVOID",
         value=value,
-        reason=f"{name}: {formatter(value)} (below {formatter(caution_min)} minimum)",
+        reason=f"{name}: {formatter(value)} (below {formatter(caution_min)} min)",
     )
 
 
@@ -127,16 +124,13 @@ def _eval_max_threshold(
             name=name,
             status="CAUTION",
             value=value,
-            reason=(
-                f"{name}: {formatter(value)} "
-                f"(above {formatter(pass_max)} PASS, <= {formatter(caution_max)})"
-            ),
+            reason=f"{name}: {formatter(value)} (above {formatter(pass_max)} PASS)",
         )
     return MetricCheck(
         name=name,
         status="AVOID",
         value=value,
-        reason=f"{name}: {formatter(value)} (above {formatter(caution_max)} limit)",
+        reason=f"{name}: {formatter(value)} (above {formatter(caution_max)} max)",
     )
 
 
@@ -176,7 +170,7 @@ def _eval_authority(name: str, value: str | None) -> MetricCheck:
         name=name,
         status="CAUTION",
         value=1.0,
-        reason=f"{name}: active ({detail}) — capped at CAUTION",
+        reason=f"{name}: active ({detail}), capped at CAUTION",
     )
 
 

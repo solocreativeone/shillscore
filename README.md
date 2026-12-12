@@ -8,7 +8,7 @@ Built during the hackathon from 1 Dec 2026.
 
 ## Features
 
-- **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>`.
+- **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>` (`/c`).
 - **Fixed, Transparent Rules**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority**. Missing data never counts as `PASS`.
 - **Persistent 1h & 24h Rechecks**: All checks, entry prices, and pending 1h/24h recheck deadlines are stored in SQLite (`data/shillscore.db` by default) and automatically resume after bot restarts.
 - **Per-Group `/stats` & `/leaderboard` (ShillScore)**: Every group/chat has isolated statistics and a **ShillScore** leaderboard.
@@ -103,10 +103,10 @@ For scheduled **1h** and **24h** price rechecks, the background worker only call
 - Well-known Solana system/program IDs (e.g. System Program, SPL Token Program) are ignored during passive message scanning.
 
 ### Bot Commands & Telegram UX
-- `/start`, `/help`: Show usage and fixed threshold rules.
-- `/check <solana_address>`: Check a specific Solana token address.
-- `/stats`: Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens (with inline **Refresh** / **ShillScore** buttons).
-- `/leaderboard`: Show this group's **ShillScore** rankings (with inline **Refresh** / **Group Stats** buttons).
+- `/start`, `/help`, `/h`: Show usage and fixed threshold rules.
+- `/check <solana_address>`, `/c <solana_address>`: Check a specific Solana token address.
+- `/stats`, `/s`: Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens (with inline **Refresh** / **ShillScore** buttons).
+- `/leaderboard`, `/lb`: Show this group's **ShillScore** rankings (with inline **Refresh** / **Group Stats** buttons).
 - Verdict replies use Telegram HTML with tap-to-copy mint addresses, status badges, and quick inline links to **GeckoTerminal**, **Solscan**, and **DexScreener**. Bot commands are automatically registered in Telegram's `/` menu on startup.
 
 ---

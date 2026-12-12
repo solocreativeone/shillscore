@@ -142,7 +142,7 @@ async def start_or_help_command(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,  # noqa: ARG001
 ) -> None:
-    """Handle /start and /help."""
+    """Handle /start, /help, and /h."""
     msg = update.effective_message
     if msg is None:
         return
@@ -150,7 +150,7 @@ async def start_or_help_command(
 
 
 async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /check <solana_token_address>."""
+    """Handle /check and /c <solana_token_address>."""
     msg = update.effective_message
     chat = update.effective_chat
     if msg is None or chat is None:
@@ -173,7 +173,7 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /stats for the current chat/group."""
+    """Handle /stats and /s for the current chat/group."""
     msg = update.effective_message
     chat = update.effective_chat
     if msg is None or chat is None:
@@ -185,7 +185,7 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
 
 async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /leaderboard (ShillScore) for the current chat/group."""
+    """Handle /leaderboard and /lb (ShillScore) for the current chat/group."""
     msg = update.effective_message
     chat = update.effective_chat
     if msg is None or chat is None:
@@ -329,10 +329,14 @@ def build_application(
         try:
             await app.bot.set_my_commands(
                 [
-                    BotCommand("check", "Check a Solana token address"),
-                    BotCommand("stats", "Group verdicts & 1h/24h stats"),
-                    BotCommand("leaderboard", "Group ShillScore rankings"),
-                    BotCommand("help", "Show rules & commands"),
+                    BotCommand("check", "Check a Solana token address (or /c)"),
+                    BotCommand("c", "Shortcut for /check"),
+                    BotCommand("stats", "Group verdicts & 1h/24h stats (or /s)"),
+                    BotCommand("s", "Shortcut for /stats"),
+                    BotCommand("leaderboard", "Group ShillScore rankings (or /lb)"),
+                    BotCommand("lb", "Shortcut for /leaderboard"),
+                    BotCommand("help", "Show rules & commands (or /h)"),
+                    BotCommand("h", "Shortcut for /help"),
                 ]
             )
         except Exception:
@@ -354,10 +358,10 @@ def build_application(
     app.bot_data[SERVICE_KEY] = service
     app.bot_data[RECHECKER_KEY] = rechecker
 
-    app.add_handler(CommandHandler(["start", "help"], start_or_help_command))
-    app.add_handler(CommandHandler("check", check_command))
-    app.add_handler(CommandHandler("stats", stats_command))
-    app.add_handler(CommandHandler("leaderboard", leaderboard_command))
+    app.add_handler(CommandHandler(["start", "help", "h"], start_or_help_command))
+    app.add_handler(CommandHandler(["check", "c"], check_command))
+    app.add_handler(CommandHandler(["stats", "s"], stats_command))
+    app.add_handler(CommandHandler(["leaderboard", "lb"], leaderboard_command))
     app.add_handler(CallbackQueryHandler(view_callback_handler, pattern=r"^view:(stats|leaderboard)$"))
     app.add_handler(
         MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, handle_text_message)
