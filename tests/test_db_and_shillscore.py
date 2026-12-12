@@ -149,3 +149,35 @@ def test_shillscore_median_threshold_and_unresolved(tmp_path):
     assert stats.unresolved_24h_tokens[0].token_symbol == "DEAD"
 
     db.close()
+
+
+def test_authority_columns_persisted(tmp_path):
+    db_file = str(tmp_path / "auth.db")
+    db = Database(db_file)
+    res = db.log_token_check(
+        chat_id=-5,
+        chat_type="group",
+        message_id=99,
+        sharer_user_id=1,
+        sharer_username="alice",
+        sharer_display_name="Alice",
+        token_address="AuthToken1111111111111111111111111111111111",
+        token_symbol="AUTH",
+        token_name="Auth",
+        verdict="CAUTION",
+        reasons=["Mint Authority: active (yes)"],
+        liquidity_usd=100_000.0,
+        volume_24h_usd=50_000.0,
+        pool_age_hours=100.0,
+        top10_holders_pct=20.0,
+        entry_price_usd=1.0,
+        mint_authority="yes",
+        freeze_authority="no",
+    )
+    row = db._conn.execute(
+        "SELECT mint_authority, freeze_authority FROM token_checks WHERE id = ?",
+        (res.check_id,),
+    ).fetchone()
+    assert row["mint_authority"] == "yes"
+    assert row["freeze_authority"] == "no"
+    db.close()

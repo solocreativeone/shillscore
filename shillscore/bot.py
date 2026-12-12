@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import html
 import logging
 from typing import Any
 
-from telegram import Message, Update
+from telegram import BotCommand, InlineKeyboardMarkup, Message, Update
+from telegram.constants import ChatAction, ParseMode
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     ApplicationBuilder,
+    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -20,9 +24,14 @@ from shillscore.config import Config
 from shillscore.db import Database
 from shillscore.formatting import (
     ATTRIBUTION_LINE,
+    build_help_keyboard,
+    build_leaderboard_keyboard,
+    build_stats_keyboard,
+    build_token_keyboard,
     format_help_message,
     format_leaderboard_reply,
     format_stats_reply,
+    format_usage_check_message,
     format_verdict_reply,
 )
 from shillscore.rechecker import RecheckRunner
@@ -96,6 +105,8 @@ class ShillScoreService:
             pool_age_hours=snapshot.pool_age_hours,
             top10_holders_pct=snapshot.top10_holders_pct,
             entry_price_usd=snapshot.price_usd,
+            mint_authority=snapshot.mint_authority,
+            freeze_authority=snapshot.freeze_authority,
         )
         return format_verdict_reply(snapshot, verdict_result, logged, sharer_display_name)
 
@@ -104,8 +115,27 @@ def _get_service(context: ContextTypes.DEFAULT_TYPE) -> ShillScoreService:
     return context.application.bot_data[SERVICE_KEY]
 
 
-async def _reply(message: Message, text: str) -> None:
-    await message.reply_text(text, disable_web_page_preview=True)
+async def _reply(
+    message: Message,
+    text: str,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+) -> None:
+    await message.reply_text(
+        text,
+        parse_mode=ParseMode.HTML,
+        disable_web_page_preview=True,
+        reply_markup=reply_markup,
+    )
+
+
+async def _send_typing(update: Update) -> None:
+    chat = update.effective_chat
+    if chat is not None and hasattr(chat, "send_action"):
+        try:
+            await chat.send_action(ChatAction.TYPING)
+        except Exception:
+            logger.debug("Failed to send typing indicator", exc_info=True)
 
 
 async def start_or_help_command(
@@ -116,7 +146,7 @@ async def start_or_help_command(
     msg = update.effective_message
     if msg is None:
         return
-    await _reply(msg, format_help_message())
+    await _reply(msg, format_help_message(), reply_markup=build_help_keyboard())
 
 
 async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -136,12 +166,7 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
             address = found[0]
 
     if not address:
-        await _reply(
-            msg,
-            "Usage: /check <solana_token_address>\n"
-            "Example: /check DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263\n\n"
-            f"{ATTRIBUTION_LINE}",
-        )
+        await _reply(msg, format_usage_check_message())
         return
 
     await _process_addresses(update, context, [address])
@@ -156,7 +181,7 @@ async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
 
     service = _get_service(context)
     stats = service.db.get_group_stats(int(chat.id))
-    await _reply(msg, format_stats_reply(stats))
+    await _reply(msg, format_stats_reply(stats), reply_markup=build_stats_keyboard())
 
 
 async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -168,7 +193,43 @@ async def leaderboard_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     service = _get_service(context)
     lb = service.db.get_group_leaderboard(int(chat.id))
-    await _reply(msg, format_leaderboard_reply(lb))
+    await _reply(msg, format_leaderboard_reply(lb), reply_markup=build_leaderboard_keyboard())
+
+
+async def view_callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle inline Refresh / switch buttons on /stats and /leaderboard messages."""
+    query = update.callback_query
+    chat = update.effective_chat
+    if query is None or chat is None:
+        return
+
+    data = query.data or ""
+    service = _get_service(context)
+
+    if data == "view:stats":
+        text = format_stats_reply(service.db.get_group_stats(int(chat.id)))
+        markup = build_stats_keyboard()
+    elif data == "view:leaderboard":
+        text = format_leaderboard_reply(service.db.get_group_leaderboard(int(chat.id)))
+        markup = build_leaderboard_keyboard()
+    else:
+        await query.answer()
+        return
+
+    try:
+        await query.edit_message_text(
+            text=text,
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+            reply_markup=markup,
+        )
+        await query.answer("Updated")
+    except BadRequest as exc:
+        if "message is not modified" in str(exc).lower():
+            await query.answer("Already up to date")
+        else:
+            logger.warning("Failed to edit callback message: %s", exc)
+            await query.answer("Could not update message")
 
 
 async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -204,7 +265,11 @@ async def _process_addresses(
     sharer_id, sharer_username, sharer_name = _extract_sharer_identity(update)
     capped = addresses[:MAX_ADDRESSES_PER_MESSAGE]
 
+    await _send_typing(update)
+
     for addr in capped:
+        escaped_addr = html.escape(addr, quote=False)
+        markup: InlineKeyboardMarkup | None = None
         try:
             reply_text = await service.check_and_record(
                 chat_id=int(chat.id),
@@ -215,25 +280,27 @@ async def _process_addresses(
                 sharer_display_name=sharer_name,
                 token_address=addr,
             )
+            markup = build_token_keyboard(addr)
         except CoinGeckoAPIError as exc:
             logger.error("CoinGecko API error checking %s: %s", addr, exc)
             reply_text = (
-                f"Could not check token {addr}: CoinGecko API authentication or plan error "
-                f"(HTTP {exc.status_code}).\n\n{ATTRIBUTION_LINE}"
+                f"⚠️ Could not check token <code>{escaped_addr}</code>: CoinGecko API authentication "
+                f"or plan error (HTTP {exc.status_code}).\n\n<i>{ATTRIBUTION_LINE}</i>"
             )
         except Exception:
             logger.exception("Unexpected error checking token %s", addr)
             reply_text = (
-                f"Unexpected error while checking token {addr}. Please try again shortly.\n\n"
-                f"{ATTRIBUTION_LINE}"
+                f"⚠️ Unexpected error while checking token <code>{escaped_addr}</code>. "
+                f"Please try again shortly.\n\n<i>{ATTRIBUTION_LINE}</i>"
             )
-        await _reply(msg, reply_text)
+        await _reply(msg, reply_text, reply_markup=markup)
 
     if len(addresses) > MAX_ADDRESSES_PER_MESSAGE:
         await _reply(
             msg,
-            f"Checked the first {MAX_ADDRESSES_PER_MESSAGE} addresses "
-            f"({len(addresses) - MAX_ADDRESSES_PER_MESSAGE} skipped).\n\n{ATTRIBUTION_LINE}",
+            f"<i>Checked the first {MAX_ADDRESSES_PER_MESSAGE} addresses "
+            f"({len(addresses) - MAX_ADDRESSES_PER_MESSAGE} skipped).</i>\n\n"
+            f"<i>{ATTRIBUTION_LINE}</i>",
         )
 
 
@@ -259,6 +326,17 @@ def build_application(
 
     async def post_init(app: Application) -> None:
         app.bot_data[RECHECKER_KEY].start()
+        try:
+            await app.bot.set_my_commands(
+                [
+                    BotCommand("check", "Check a Solana token address"),
+                    BotCommand("stats", "Group verdicts & 1h/24h stats"),
+                    BotCommand("leaderboard", "Group ShillScore rankings"),
+                    BotCommand("help", "Show rules & commands"),
+                ]
+            )
+        except Exception:
+            logger.warning("Could not register Telegram bot commands", exc_info=True)
 
     async def post_shutdown(app: Application) -> None:
         await app.bot_data[RECHECKER_KEY].stop()
@@ -280,6 +358,7 @@ def build_application(
     app.add_handler(CommandHandler("check", check_command))
     app.add_handler(CommandHandler("stats", stats_command))
     app.add_handler(CommandHandler("leaderboard", leaderboard_command))
+    app.add_handler(CallbackQueryHandler(view_callback_handler, pattern=r"^view:(stats|leaderboard)$"))
     app.add_handler(
         MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, handle_text_message)
     )

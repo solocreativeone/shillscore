@@ -15,6 +15,8 @@ def _snap(**overrides) -> TokenSnapshot:
         volume_24h_usd=75_000.0,
         pool_age_hours=120.0,
         top10_holders_pct=20.0,
+        mint_authority="no",
+        freeze_authority="no",
     )
     defaults.update(overrides)
     return TokenSnapshot(**defaults)
@@ -72,3 +74,28 @@ def test_all_missing_or_not_found_is_avoid():
 
     res_not_found = evaluate_snapshot(TokenSnapshot(address="1" * 32, found=False))
     assert res_not_found.verdict == "AVOID"
+
+
+def test_active_mint_or_freeze_authority_caps_at_caution():
+    res_mint = evaluate_snapshot(_snap(mint_authority="yes"))
+    assert res_mint.verdict == "CAUTION"
+    assert any("Mint Authority" in r and "active" in r for r in res_mint.reasons)
+
+    res_freeze = evaluate_snapshot(_snap(freeze_authority="2Wm8k9AuthorityAddress1111111111111111111111"))
+    assert res_freeze.verdict == "CAUTION"
+    assert any("Freeze Authority" in r and "active" in r for r in res_freeze.reasons)
+
+    # Active authority must NOT upgrade an AVOID metric to CAUTION
+    res_avoid = evaluate_snapshot(_snap(liquidity_usd=500.0, mint_authority="yes"))
+    assert res_avoid.verdict == "AVOID"
+
+
+def test_unknown_authority_never_counts_as_pass():
+    for val in (None, "unknown", ""):
+        res_mint = evaluate_snapshot(_snap(mint_authority=val))
+        assert res_mint.verdict == "CAUTION"
+        assert res_mint.verdict != "PASS"
+
+        res_freeze = evaluate_snapshot(_snap(freeze_authority=val))
+        assert res_freeze.verdict == "CAUTION"
+        assert res_freeze.verdict != "PASS"

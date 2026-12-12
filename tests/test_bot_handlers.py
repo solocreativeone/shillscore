@@ -1,9 +1,11 @@
-"""Integration tests for Telegram bot handlers, group detection, /stats, and /leaderboard."""
+"""Integration tests for Telegram bot handlers, HTML UX, inline keyboards, and callbacks."""
 
 import asyncio
 from types import SimpleNamespace
 
 import httpx
+from telegram.constants import ParseMode
+from telegram.error import BadRequest
 
 from shillscore.bot import (
     SERVICE_KEY,
@@ -13,6 +15,7 @@ from shillscore.bot import (
     leaderboard_command,
     start_or_help_command,
     stats_command,
+    view_callback_handler,
 )
 from shillscore.coingecko import CoinGeckoClient
 from shillscore.db import Database
@@ -29,19 +32,74 @@ class FakeMessage:
         self.message_id = message_id
         self.sender_chat = None
         self.replies: list[str] = []
+        self.reply_calls: list[dict] = []
 
-    async def reply_text(self, text: str, disable_web_page_preview: bool = False):  # noqa: ARG002
+    async def reply_text(
+        self,
+        text: str,
+        parse_mode: str | None = None,
+        disable_web_page_preview: bool = False,
+        reply_markup=None,
+    ):
         self.replies.append(text)
+        self.reply_calls.append(
+            {
+                "text": text,
+                "parse_mode": parse_mode,
+                "disable_web_page_preview": disable_web_page_preview,
+                "reply_markup": reply_markup,
+            }
+        )
+
+
+class FakeChat:
+    def __init__(self, chat_id: int, chat_type: str = "supergroup"):
+        self.id = chat_id
+        self.type = chat_type
+        self.actions: list[str] = []
+
+    async def send_action(self, action: str):
+        self.actions.append(action)
+
+
+class FakeCallbackQuery:
+    def __init__(self, data: str, *, raise_not_modified: bool = False):
+        self.data = data
+        self.raise_not_modified = raise_not_modified
+        self.answered_with: list[str | None] = []
+        self.edited_calls: list[dict] = []
+
+    async def answer(self, text: str | None = None):
+        self.answered_with.append(text)
+
+    async def edit_message_text(
+        self,
+        text: str,
+        parse_mode: str | None = None,
+        disable_web_page_preview: bool = False,
+        reply_markup=None,
+    ):
+        if self.raise_not_modified:
+            raise BadRequest("Message is not modified")
+        self.edited_calls.append(
+            {
+                "text": text,
+                "parse_mode": parse_mode,
+                "disable_web_page_preview": disable_web_page_preview,
+                "reply_markup": reply_markup,
+            }
+        )
 
 
 def _make_update(*, chat_id: int, user_id: int, username: str, full_name: str, text: str):
     msg = FakeMessage(text=text)
     user = SimpleNamespace(id=user_id, username=username, full_name=full_name, is_bot=False)
-    chat = SimpleNamespace(id=chat_id, type="supergroup")
+    chat = FakeChat(chat_id=chat_id, chat_type="supergroup")
     return SimpleNamespace(
         effective_message=msg,
         effective_user=user,
         effective_chat=chat,
+        callback_query=None,
     )
 
 
@@ -50,7 +108,7 @@ def _make_context(service: ShillScoreService, args: list[str] | None = None):
     return SimpleNamespace(application=app, args=args or [])
 
 
-def _mock_coingecko():
+def _mock_coingecko(*, mint_authority="no", freeze_authority="no", name="Bonk"):
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if path.endswith("/info"):
@@ -59,12 +117,14 @@ def _mock_coingecko():
                 json={
                     "data": {
                         "attributes": {
-                            "name": "Bonk",
+                            "name": name,
                             "symbol": "BONK",
                             "holders": {
                                 "count": 5000,
                                 "distribution_percentage": {"top_10": "20.0"},
                             },
+                            "mint_authority": mint_authority,
+                            "freeze_authority": freeze_authority,
                         }
                     }
                 },
@@ -92,7 +152,7 @@ def _mock_coingecko():
             json={
                 "data": {
                     "attributes": {
-                        "name": "Bonk",
+                        "name": name,
                         "symbol": "BONK",
                         "price_usd": "0.00002",
                         "volume_usd": {"h24": "90000"},
@@ -113,13 +173,19 @@ def test_group_message_detection_and_commands(tmp_path):
         try:
             service = ShillScoreService(db, cg)
 
-            # 1. /help includes CoinGecko attribution
+            # 1. /help uses HTML, attaches quick-nav buttons, and includes CoinGecko attribution
             help_upd = _make_update(
                 chat_id=-100, user_id=1, username="alice", full_name="Alice", text="/help"
             )
             await start_or_help_command(help_upd, _make_context(service))
             assert len(help_upd.effective_message.replies) == 1
-            assert ATTRIBUTION_LINE in help_upd.effective_message.replies[0]
+            help_call = help_upd.effective_message.reply_calls[0]
+            assert help_call["parse_mode"] == ParseMode.HTML
+            assert help_call["reply_markup"] is not None
+            assert len(help_call["reply_markup"].inline_keyboard[0]) == 2
+            assert "Verdict Rules" in help_call["text"]
+            assert "BotFather" not in help_call["text"]
+            assert ATTRIBUTION_LINE in help_call["text"]
 
             # 2. Normal group chat without Solana address does not reply
             chat_upd = _make_update(
@@ -128,7 +194,7 @@ def test_group_message_detection_and_commands(tmp_path):
             await handle_text_message(chat_upd, _make_context(service))
             assert chat_upd.effective_message.replies == []
 
-            # 3. Group message containing a Solana token address replies with verdict
+            # 3. Group message containing a Solana token address replies with HTML + explorer buttons
             shill_upd = _make_update(
                 chat_id=-100,
                 user_id=1,
@@ -138,9 +204,16 @@ def test_group_message_detection_and_commands(tmp_path):
             )
             await handle_text_message(shill_upd, _make_context(service))
             assert len(shill_upd.effective_message.replies) == 1
-            reply = shill_upd.effective_message.replies[0]
+            assert len(shill_upd.effective_chat.actions) == 1
+            call = shill_upd.effective_message.reply_calls[0]
+            reply = call["text"]
+            assert call["parse_mode"] == ParseMode.HTML
+            assert call["disable_web_page_preview"] is True
+            assert call["reply_markup"] is not None
+            assert len(call["reply_markup"].inline_keyboard[0]) == 3
             assert "Verdict: PASS" in reply
-            assert "Call recorded for Alice" in reply
+            assert "First group call" in reply
+            assert "Alice" in reply
             assert ATTRIBUTION_LINE in reply
 
             # 4. Second share by Bob in same group is NOT counted as first call
@@ -152,26 +225,51 @@ def test_group_message_detection_and_commands(tmp_path):
                 text=f"/check {BONK_ADDR}",
             )
             await check_command(dup_upd, _make_context(service, args=[BONK_ADDR]))
-            assert "Already called in this group by Alice" in dup_upd.effective_message.replies[0]
-            assert ATTRIBUTION_LINE in dup_upd.effective_message.replies[0]
+            dup_reply = dup_upd.effective_message.replies[0]
+            assert "Already called in this group by <b>Alice</b>" in dup_reply
+            assert ATTRIBUTION_LINE in dup_reply
 
-            # 5. /stats and /leaderboard are per group
+            # 5. /stats and /leaderboard are per group and attach interactive keyboards
             stats_upd = _make_update(
                 chat_id=-100, user_id=1, username="alice", full_name="Alice", text="/stats"
             )
             await stats_command(stats_upd, _make_context(service))
-            stats_reply = stats_upd.effective_message.replies[0]
-            assert "Total checks: 2 | Unique token calls: 1" in stats_reply
+            stats_call = stats_upd.effective_message.reply_calls[0]
+            stats_reply = stats_call["text"]
+            assert "Checks: <b>2</b>" in stats_reply
+            assert "Unique calls: <b>1</b>" in stats_reply
+            assert stats_call["reply_markup"] is not None
             assert ATTRIBUTION_LINE in stats_reply
 
             lb_upd = _make_update(
                 chat_id=-100, user_id=1, username="alice", full_name="Alice", text="/leaderboard"
             )
             await leaderboard_command(lb_upd, _make_context(service))
-            lb_reply = lb_upd.effective_message.replies[0]
+            lb_call = lb_upd.effective_message.reply_calls[0]
+            lb_reply = lb_call["text"]
             assert "ShillScore Leaderboard" in lb_reply
             assert "Alice" in lb_reply
+            assert lb_call["reply_markup"] is not None
             assert ATTRIBUTION_LINE in lb_reply
+
+            # Callback query switches from stats to leaderboard and handles no-op refresh
+            cb_query = FakeCallbackQuery("view:leaderboard")
+            cb_upd = SimpleNamespace(
+                callback_query=cb_query,
+                effective_chat=FakeChat(chat_id=-100),
+            )
+            await view_callback_handler(cb_upd, _make_context(service))
+            assert len(cb_query.edited_calls) == 1
+            assert "ShillScore Leaderboard" in cb_query.edited_calls[0]["text"]
+            assert cb_query.answered_with == ["Updated"]
+
+            cb_noop = FakeCallbackQuery("view:stats", raise_not_modified=True)
+            cb_noop_upd = SimpleNamespace(
+                callback_query=cb_noop,
+                effective_chat=FakeChat(chat_id=-100),
+            )
+            await view_callback_handler(cb_noop_upd, _make_context(service))
+            assert cb_noop.answered_with == ["Already up to date"]
 
             # Group -200 should still have 0 calls
             other_lb_upd = _make_update(
@@ -191,6 +289,38 @@ def test_group_message_detection_and_commands(tmp_path):
             await handle_text_message(multi_upd, _make_context(service))
             assert len(multi_upd.effective_message.replies) == 2
             assert all(ATTRIBUTION_LINE in r for r in multi_upd.effective_message.replies)
+        finally:
+            await http_client.aclose()
+
+    asyncio.run(run())
+    db.close()
+
+
+def test_active_authority_caps_bot_reply_at_caution_and_escapes_html(tmp_path):
+    db = Database(str(tmp_path / "auth_bot.db"))
+
+    async def run():
+        http_client, cg = _mock_coingecko(
+            mint_authority="no",
+            freeze_authority="yes",
+            name="Bonk <Pro & Safe>",
+        )
+        try:
+            service = ShillScoreService(db, cg)
+            upd = _make_update(
+                chat_id=-300,
+                user_id=7,
+                username="eve",
+                full_name="Eve <Admin>",
+                text=f"/check {BONK_ADDR}",
+            )
+            await check_command(upd, _make_context(service, args=[BONK_ADDR]))
+            reply = upd.effective_message.replies[0]
+            assert "Verdict: CAUTION" in reply
+            assert "Freeze Authority" in reply
+            assert "Bonk &lt;Pro &amp; Safe&gt;" in reply
+            assert "Eve &lt;Admin&gt;" in reply
+            assert ATTRIBUTION_LINE in reply
         finally:
             await http_client.aclose()
 

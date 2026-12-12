@@ -34,6 +34,8 @@ class TokenSnapshot:
     pool_created_at: datetime | None = None
     top10_holders_pct: float | None = None
     holders_count: int | None = None
+    mint_authority: str | None = None
+    freeze_authority: str | None = None
     primary_pool_name: str | None = None
     primary_pool_address: str | None = None
     pool_count: int = 0
@@ -303,6 +305,9 @@ class CoinGeckoClient:
                 if valid_pcts:
                     top10_holders_pct = min(100.0, sum(valid_pcts))
 
+        mint_authority = _parse_authority(info_attrs.get("mint_authority"))
+        freeze_authority = _parse_authority(info_attrs.get("freeze_authority"))
+
         return TokenSnapshot(
             address=token_address,
             found=True,
@@ -315,6 +320,8 @@ class CoinGeckoClient:
             pool_created_at=pool_created_at,
             top10_holders_pct=top10_holders_pct,
             holders_count=holders_count,
+            mint_authority=mint_authority,
+            freeze_authority=freeze_authority,
             primary_pool_name=_clean_str((primary_pool_attrs or {}).get("name")),
             primary_pool_address=_clean_str((primary_pool_attrs or {}).get("address")),
             pool_count=len(pools_list),
@@ -337,3 +344,22 @@ def _clean_str(value: Any) -> str | None:
         stripped = value.strip()
         return stripped if stripped else None
     return None
+
+
+def _parse_authority(value: Any) -> str | None:
+    """Normalize mint/freeze authority values from /tokens/{address}/info."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "yes" if value else "no"
+    if not isinstance(value, str):
+        return None
+    stripped = value.strip()
+    lowered = stripped.lower()
+    if not stripped or lowered in {"unknown", "null", "n/a", "na"}:
+        return "unknown"
+    if lowered in {"no", "false", "revoked", "disabled"}:
+        return "no"
+    if lowered in {"yes", "true", "active", "enabled"}:
+        return "yes"
+    return stripped

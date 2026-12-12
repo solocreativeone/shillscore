@@ -49,6 +49,8 @@ def test_fetch_token_snapshot_full_data():
                                 "count": 42000,
                                 "distribution_percentage": {"top_10": "22.5"},
                             },
+                            "mint_authority": "no",
+                            "freeze_authority": "no",
                         }
                     }
                 },
@@ -111,6 +113,8 @@ def test_fetch_token_snapshot_full_data():
     assert snap.pool_age_hours == pytest.approx(240.0)
     assert snap.top10_holders_pct == pytest.approx(22.5)
     assert snap.holders_count == 42000
+    assert snap.mint_authority == "no"
+    assert snap.freeze_authority == "no"
     assert snap.primary_pool_name == "BONK / SOL"
     assert snap.pool_count == 2
     assert all(h == "test-key" for h in captured_headers)
@@ -161,8 +165,44 @@ def test_fetch_token_snapshot_fallback_top_holders_and_missing_info():
     snap = asyncio.run(run())
     assert snap.found is True
     assert snap.top10_holders_pct == pytest.approx(32.5)
+    assert snap.mint_authority is None
+    assert snap.freeze_authority is None
     assert snap.liquidity_usd is None
     assert snap.pool_age_hours is None
+
+
+def test_fetch_token_snapshot_authority_variants():
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/info"):
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "attributes": {
+                            "name": "AuthToken",
+                            "symbol": "AUTH",
+                            "mint_authority": "yes",
+                            "freeze_authority": None,
+                        }
+                    }
+                },
+            )
+        if path.endswith(f"/tokens/{TOKEN_ADDR}"):
+            return httpx.Response(
+                200,
+                json={"data": {"attributes": {"price_usd": "1.0", "volume_usd": {"h24": "50000"}}}},
+            )
+        return httpx.Response(200, json={"data": []})
+
+    async def run():
+        async with _make_mock_client(handler) as http_client:
+            cg = CoinGeckoClient("test-key", client=http_client)
+            return await cg.fetch_token_snapshot(TOKEN_ADDR)
+
+    snap = asyncio.run(run())
+    assert snap.mint_authority == "yes"
+    assert snap.freeze_authority is None
 
 
 def test_fetch_token_snapshot_not_found():

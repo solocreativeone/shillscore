@@ -1,6 +1,8 @@
 # ShillScore
 
-A lightweight Python Telegram bot (built for **Termux** with pure-Python dependencies—no Rust or C compilation required) that checks Solana token addresses using the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards.
+A lightweight Python Telegram bot (built for **Termux** with pure-Python dependencies, no Rust or C compilation required) that checks Solana token addresses using the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards.
+
+Built during the hackathon from 1 Dec 2026.
 
 ---
 
@@ -76,14 +78,14 @@ python -m shillscore
 
 ---
 
-## CoinGecko Analyst API Usage
+## How Coingecko API is used
 
 ShillScore queries the **CoinGecko Pro / Onchain API** (`https://pro-api.coingecko.com/api/v3`) for network `solana`, authenticating with the `x-cg-pro-api-key` HTTP header:
 
 1. `GET /onchain/networks/solana/tokens/{address}`  
    Fetches token `name`, `symbol`, `price_usd`, `volume_usd.h24`, and `total_reserve_in_usd`.
 2. `GET /onchain/networks/solana/tokens/{address}/info`  
-   Fetches `holders.count` and `holders.distribution_percentage.top_10`.
+   Fetches `holders.count`, `holders.distribution_percentage.top_10`, `mint_authority`, and `freeze_authority` (from `data.attributes`).
 3. `GET /onchain/networks/solana/tokens/{address}/top_holders?holders=10` *(Analyst plan+)*  
    Fallback source to sum top-10 holder percentages if `distribution_percentage.top_10` is absent.
 4. `GET /onchain/networks/solana/tokens/{address}/pools?page=1`  
@@ -93,38 +95,41 @@ For scheduled **1h** and **24h** price rechecks, the background worker only call
 
 ---
 
-## Solana Usage & Commands
+## How Solana is used
 
 ### Address Validation & Extraction
 - Candidates are matched from plain text or URLs (e.g. `solscan.io/token/<ADDR>`, `dexscreener.com/solana/<ADDR>`, `pump.fun/.../<ADDR>`) as Base58 strings of length 32–44.
 - Every candidate is Base58-decoded in pure Python and verified to be **exactly 32 bytes** (an Ed25519 Solana public key).
 - Well-known Solana system/program IDs (e.g. System Program, SPL Token Program) are ignored during passive message scanning.
 
-### Bot Commands
-- `/start`, `/help` — Show usage and fixed threshold rules.
-- `/check <solana_address>` — Check a specific Solana token address.
-- `/stats` — Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens.
-- `/leaderboard` — Show this group's **ShillScore** rankings.
+### Bot Commands & Telegram UX
+- `/start`, `/help`: Show usage and fixed threshold rules.
+- `/check <solana_address>`: Check a specific Solana token address.
+- `/stats`: Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens (with inline **Refresh** / **ShillScore** buttons).
+- `/leaderboard`: Show this group's **ShillScore** rankings (with inline **Refresh** / **Group Stats** buttons).
+- Verdict replies use Telegram HTML with tap-to-copy mint addresses, status badges, and quick inline links to **GeckoTerminal**, **Solscan**, and **DexScreener**. Bot commands are automatically registered in Telegram's `/` menu on startup.
 
 ---
 
 ## Verdict Rules & Fixed Thresholds
 
-Each token is evaluated on four metrics:
+Each token is evaluated on four market/holder metrics plus two Solana authority checks from `/tokens/{address}/info`:
 
-| Metric | PASS | CAUTION | AVOID | Missing Data |
+| Metric | PASS | CAUTION | AVOID | Missing / Unknown Data |
 | :--- | :--- | :--- | :--- | :--- |
 | **Liquidity** (`reserve_in_usd` of primary pool) | `>= $50,000` | `$10,000 – $49,999` | `< $10,000` | `MISSING` |
 | **24h Volume** (`volume_usd.h24`) | `>= $25,000` | `$5,000 – $24,999` | `< $5,000` | `MISSING` |
 | **Pool Age** (hours since primary pool creation) | `>= 72h` (3 days) | `24h – 71.9h` | `< 24h` | `MISSING` |
 | **Top-10 Holders** (% of total supply) | `<= 30%` | `30.1% – 50%` | `> 50%` | `MISSING` |
+| **Mint Authority** (`mint_authority`) | `"no"` (revoked, or `"false"` / `"disabled"`) | `"yes"` (or `"true"` / `"active"` / `"enabled"`) or active address (capped at `CAUTION`) | - | `null` / `"unknown"` (`MISSING`) |
+| **Freeze Authority** (`freeze_authority`) | `"no"` (revoked, or `"false"` / `"disabled"`) | `"yes"` (or `"true"` / `"active"` / `"enabled"`) or active address (capped at `CAUTION`) | - | `null` / `"unknown"` (`MISSING`) |
 
 ### Verdict Aggregation
-- **AVOID**: If the token is not found on CoinGecko, all 4 metrics are `MISSING`, or **any** metric is `AVOID`.
-- **CAUTION**: If no metric is `AVOID`, and at least one metric is `CAUTION` or `MISSING`.
-- **PASS**: Only if **all 4 metrics are present** and **all 4 meet `PASS` thresholds**.
+- **AVOID**: If the token is not found on CoinGecko, all 4 market/holder metrics are `MISSING`, or **any** metric is `AVOID`.
+- **CAUTION**: If no metric is `AVOID`, and at least one metric is `CAUTION` (including active `mint_authority` or `freeze_authority`) or `MISSING`/`unknown`.
+- **PASS**: Only if **all 6 checks** (4 market/holder metrics + revoked mint & freeze authorities) are present/known and meet `PASS` criteria.
 
-**Missing data never counts as `PASS`.**
+**Missing or unknown data never counts as `PASS`.**
 
 ---
 
@@ -134,8 +139,28 @@ Each token is evaluated on four metrics:
 
 1. **First-Share Rule**: For each `(chat_id, token_address)`, **only the first share** is counted as a call toward a user's ShillScore. Subsequent shares of the same token in the same group still receive a verdict reply, but are logged with `is_first_group_call = 0` and attributed to the original sharer. Sharing the same token in a *different* group counts as a first share in that other group.
 2. **24h Price Return Formula**: When a call's 24h recheck runs (`created_at + 24 hours`), if both `entry_price_usd > 0` and `price_24h_usd > 0` are available:
-   $$\text{return\_24h\_pct} = \frac{\text{price\_24h\_usd} - \text{entry\_price\_usd}}{\text{entry\_price\_usd}} \times 100$$
+   `return_24h_pct = ((price_24h_usd - entry_price_usd) / entry_price_usd) * 100`
 3. **ShillScore Formula**: A user's **ShillScore** in a group is the **median** (`statistics.median`) of `return_24h_pct` across their resolved first-share calls in that group.
 4. **Minimum Calls to Rank**: Every user's total call count (`resolved`, `pending`, `unresolved`) is shown, and **only users with 3 or more resolved 24h calls are ranked** (`#1`, `#2`, ...), sorted by `ShillScore` descending (tie-breakers: more resolved calls, more total calls, alphabetical name). Users with fewer than 3 resolved calls are listed separately under `Unranked`.
-5. **Unresolved Tokens**: If a token has no valid `entry_price_usd` or cannot be priced at 24h (after up to 3 recheck attempts), its 24h status is recorded as `unresolved`—**never silently dropped**—and those unresolved tokens are explicitly listed in both `/leaderboard` and `/stats`.
+5. **Unresolved Tokens**: If a token has no valid `entry_price_usd` or cannot be priced at 24h (after up to 3 recheck attempts), its 24h status is recorded as `unresolved`, **never silently dropped**, and those unresolved tokens are explicitly listed in both `/leaderboard` and `/stats`.
 6. **Restart Persistence**: Pending 1h and 24h recheck timestamps (`recheck_1h_due_at`, `recheck_24h_due_at`, `status = 'pending'`) are stored in SQLite. On startup, the background worker immediately picks up any overdue rechecks and resumes scheduling remaining ones.
+
+---
+
+## Limitations
+
+- **Solana only**: Address validation and CoinGecko queries target Solana (`network = "solana"`).
+- **Per-message address cap**: Passive message scanning processes at most 3 unique token addresses per message (`MAX_ADDRESSES_PER_MESSAGE = 3`).
+- **CoinGecko API dependency**: All price, pool, holder, and authority data comes from CoinGecko's Analyst/Pro Onchain API (no direct Solana RPC fallback). Missing or unindexed tokens cannot score `PASS`.
+- **Primary pool snapshot**: Liquidity and pool age are read from the highest-reserve pool returned on page 1 of `/tokens/{address}/pools`.
+- **Recheck timing & retries**: 1h and 24h rechecks run only while the bot is running (polling SQLite every `RECHECK_POLL_SECONDS`, up to 50 due tasks per pass, max 3 attempts per horizon). Tokens that cannot be priced after 3 attempts or lacked a valid entry price are marked `unresolved`.
+- **Heuristic rules only**: Fixed thresholds highlight basic liquidity, volume, pool age, holder concentration, and authority flags; they are not financial advice or a full contract audit.
+
+---
+
+## Screenshots
+
+*Screenshots coming soon:*
+- Token verdict reply (`/check`)
+- Group stats (`/stats`)
+- Group ShillScore rankings (`/leaderboard`)

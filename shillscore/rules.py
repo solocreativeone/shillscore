@@ -140,9 +140,49 @@ def _eval_max_threshold(
     )
 
 
+def _eval_authority(name: str, value: str | None) -> MetricCheck:
+    """Evaluate Solana mint/freeze authority status.
+
+    Revoked ('no') -> PASS.
+    Active ('yes' or authority address) -> CAUTION (caps verdict at CAUTION).
+    Unknown / null / missing -> MISSING (unknown never counts as PASS).
+    """
+    if value is None:
+        return MetricCheck(
+            name=name,
+            status="MISSING",
+            value=None,
+            reason=f"{name}: unknown/missing data (cannot count as PASS)",
+        )
+
+    cleaned = value.strip()
+    lowered = cleaned.lower()
+    if not cleaned or lowered in {"unknown", "null", "n/a", "na"}:
+        return MetricCheck(
+            name=name,
+            status="MISSING",
+            value=None,
+            reason=f"{name}: unknown (cannot count as PASS)",
+        )
+    if lowered in {"no", "false", "revoked", "disabled"}:
+        return MetricCheck(
+            name=name,
+            status="PASS",
+            value=0.0,
+            reason=f"{name}: revoked (no)",
+        )
+    detail = "yes" if lowered in {"yes", "true", "active", "enabled"} else cleaned
+    return MetricCheck(
+        name=name,
+        status="CAUTION",
+        value=1.0,
+        reason=f"{name}: active ({detail}) — capped at CAUTION",
+    )
+
+
 def evaluate_snapshot(snapshot: TokenSnapshot) -> VerdictResult:
     """Evaluate a TokenSnapshot into PASS, CAUTION, or AVOID with explicit reasons."""
-    checks = (
+    market_checks = (
         _eval_min_threshold(
             "Liquidity",
             snapshot.liquidity_usd,
@@ -172,8 +212,14 @@ def evaluate_snapshot(snapshot: TokenSnapshot) -> VerdictResult:
             _fmt_pct,
         ),
     )
+    authority_checks = (
+        _eval_authority("Mint Authority", snapshot.mint_authority),
+        _eval_authority("Freeze Authority", snapshot.freeze_authority),
+    )
+    checks = (*market_checks, *authority_checks)
 
     missing_count = sum(1 for c in checks if c.status == "MISSING")
+    market_missing_count = sum(1 for c in market_checks if c.status == "MISSING")
     statuses = {c.status for c in checks}
 
     if not snapshot.found:
@@ -188,7 +234,7 @@ def evaluate_snapshot(snapshot: TokenSnapshot) -> VerdictResult:
             missing_count=missing_count,
         )
 
-    if "AVOID" in statuses or missing_count == len(checks):
+    if "AVOID" in statuses or market_missing_count == len(market_checks):
         verdict: Verdict = "AVOID"
     elif "CAUTION" in statuses or missing_count > 0:
         verdict = "CAUTION"
@@ -197,9 +243,9 @@ def evaluate_snapshot(snapshot: TokenSnapshot) -> VerdictResult:
 
     reasons_list = [f"[{c.status}] {c.reason}" for c in checks]
     if missing_count > 0 and verdict != "AVOID":
-        reasons_list.append("Incomplete data: missing metrics prevent a PASS verdict.")
-    elif missing_count == len(checks):
-        reasons_list.append("All four safety metrics are missing.")
+        reasons_list.append("Incomplete data: missing or unknown metrics prevent a PASS verdict.")
+    elif market_missing_count == len(market_checks):
+        reasons_list.append("All four market/holder safety metrics are missing.")
 
     return VerdictResult(
         verdict=verdict,

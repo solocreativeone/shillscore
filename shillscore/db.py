@@ -169,6 +169,8 @@ class Database:
                     volume_24h_usd REAL,
                     pool_age_hours REAL,
                     top10_holders_pct REAL,
+                    mint_authority TEXT,
+                    freeze_authority TEXT,
                     entry_price_usd REAL,
                     is_first_group_call INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
@@ -200,6 +202,13 @@ class Database:
                 ON token_checks(chat_id, created_at);
                 """
             )
+            cols = {
+                str(row["name"])
+                for row in self._conn.execute("PRAGMA table_info(token_checks);").fetchall()
+            }
+            for col_name in ("mint_authority", "freeze_authority"):
+                if col_name not in cols:
+                    self._conn.execute(f"ALTER TABLE token_checks ADD COLUMN {col_name} TEXT;")
 
     def close(self) -> None:
         with self._lock:
@@ -224,6 +233,8 @@ class Database:
         pool_age_hours: float | None,
         top10_holders_pct: float | None,
         entry_price_usd: float | None,
+        mint_authority: str | None = None,
+        freeze_authority: str | None = None,
         created_at: datetime | None = None,
     ) -> LoggedCheckResult:
         """Persist a token check and schedule 1h and 24h rechecks."""
@@ -263,11 +274,12 @@ class Database:
                         token_address, token_symbol, token_name,
                         verdict, reasons_json,
                         liquidity_usd, volume_24h_usd, pool_age_hours, top10_holders_pct,
+                        mint_authority, freeze_authority,
                         entry_price_usd, is_first_group_call,
                         created_at,
                         recheck_1h_due_at, recheck_1h_status,
                         recheck_24h_due_at, recheck_24h_status
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending')
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, 'pending')
                     """,
                     (
                         chat_id,
@@ -285,6 +297,8 @@ class Database:
                         volume_24h_usd,
                         pool_age_hours,
                         top10_holders_pct,
+                        mint_authority,
+                        freeze_authority,
                         entry_price_usd,
                         is_first,
                         now_iso,
