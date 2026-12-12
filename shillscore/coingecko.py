@@ -40,6 +40,7 @@ class TokenSnapshot:
     name: str | None = None
     symbol: str | None = None
     price_usd: float | None = None
+    price_change_24h_pct: float | None = None
     liquidity_usd: float | None = None
     volume_24h_usd: float | None = None
     pool_age_hours: float | None = None
@@ -67,6 +68,17 @@ def _parse_float(value: Any, *, allow_zero: bool = True) -> float | None:
     if not allow_zero and parsed == 0.0:
         return None
     return parsed
+
+
+def _parse_signed_float(value: Any) -> float | None:
+    """Safely parse a finite float (including negative values) from API strings/numbers."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if math.isfinite(parsed) else None
 
 
 def _parse_int(value: Any) -> int | None:
@@ -326,6 +338,11 @@ class CoinGeckoClient:
             _parse_float(tok_vol_dict.get("h24")) if isinstance(tok_vol_dict, dict) else None
         )
 
+        pct_dict = token_attrs.get("price_change_percentage")
+        price_change_24h_pct = (
+            _parse_signed_float(pct_dict.get("h24")) if isinstance(pct_dict, dict) else None
+        )
+
         # Pool age always uses the oldest pool returned for the token.
         pool_created_at: datetime | None = (
             min(pool_created_candidates) if pool_created_candidates else None
@@ -373,6 +390,7 @@ class CoinGeckoClient:
             name=name,
             symbol=symbol,
             price_usd=price_usd,
+            price_change_24h_pct=price_change_24h_pct,
             liquidity_usd=liquidity_usd,
             volume_24h_usd=volume_24h_usd,
             pool_age_hours=pool_age_hours,

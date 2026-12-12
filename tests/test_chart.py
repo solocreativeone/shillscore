@@ -37,6 +37,40 @@ def test_render_price_chart_requires_at_least_two_candles():
     ) is None
 
 
+def test_chart_percent_uses_token_change_and_is_hidden_when_missing(monkeypatch):
+    from PIL import ImageDraw
+
+    drawn_text: list[str] = []
+    original_text = ImageDraw.ImageDraw.text
+
+    def capture_text(self, xy, text, *args, **kwargs):
+        drawn_text.append(str(text))
+        return original_text(self, xy, text, *args, **kwargs)
+
+    monkeypatch.setattr(ImageDraw.ImageDraw, "text", capture_text)
+    candles = _sample_candles()
+
+    render_price_chart(
+        candles,
+        verdict="PASS",
+        symbol="BONK",
+        pool_name="BONK / SOL",
+        token_address="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+        price_change_24h_pct=-12.5,
+    )
+    assert "(-12.5%)" in drawn_text
+
+    drawn_text.clear()
+    render_price_chart(
+        candles,
+        verdict="PASS",
+        symbol="BONK",
+        pool_name="BONK / SOL",
+        token_address="DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+    )
+    assert not any(text.endswith("%)") for text in drawn_text)
+
+
 def test_render_price_chart_all_verdicts_and_edge_cases():
     candles = _sample_candles()
     for verdict in ("PASS", "CAUTION", "AVOID"):

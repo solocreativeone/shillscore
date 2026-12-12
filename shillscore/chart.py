@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 from datetime import datetime, timezone
 from typing import Sequence
 
@@ -128,6 +129,7 @@ def render_price_chart(
     symbol: str | None,
     pool_name: str | None,
     token_address: str,
+    price_change_24h_pct: float | None = None,
 ) -> bytes | None:
     """Render a PNG price chart with a verdict stamp and CoinGecko attribution footer."""
     ordered = sorted(candles, key=lambda c: c.timestamp)
@@ -155,19 +157,26 @@ def render_price_chart(
         fill=TEXT_MUTED,
     )
 
-    first_open = ordered[0].open if ordered[0].open > 0 else ordered[0].close
     last_close = ordered[-1].close
-    pct_change = ((last_close - first_open) / first_open) * 100.0 if first_open > 0 else 0.0
-    sign = "+" if pct_change >= 0 else ""
-    change_color = UP_COLOR if pct_change >= 0 else DOWN_COLOR
     price_str = _fmt_chart_price(last_close)
-    pct_str = f"({sign}{pct_change:.1f}%)"
-
-    pw, _ = _text_size(draw, price_str, font_title)
-    cw, _ = _text_size(draw, pct_str, font_sub)
+    pw, ph = _text_size(draw, price_str, font_title)
     right_edge = CHART_WIDTH - 24
-    draw.text((right_edge - pw, 12), price_str, font=font_title, fill=TEXT_PRIMARY)
-    draw.text((right_edge - cw, 37), pct_str, font=font_sub, fill=change_color)
+
+    if price_change_24h_pct is not None and math.isfinite(price_change_24h_pct):
+        sign = "+" if price_change_24h_pct >= 0 else ""
+        change_color = UP_COLOR if price_change_24h_pct >= 0 else DOWN_COLOR
+        pct_str = f"({sign}{price_change_24h_pct:.1f}%)"
+        cw, ch = _text_size(draw, pct_str, font_sub)
+        gap = 8
+        draw.text((right_edge - cw - gap - pw, 12), price_str, font=font_title, fill=TEXT_PRIMARY)
+        draw.text(
+            (right_edge - cw, 12 + max(0, (ph - ch) // 2)),
+            pct_str,
+            font=font_sub,
+            fill=change_color,
+        )
+    else:
+        draw.text((right_edge - pw, 12), price_str, font=font_title, fill=TEXT_PRIMARY)
 
     # Plot background and border.
     draw.rectangle((PLOT_LEFT, PLOT_TOP, PLOT_RIGHT, PLOT_BOTTOM), fill=PLOT_BG_COLOR, outline=BORDER_COLOR)

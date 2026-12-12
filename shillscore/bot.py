@@ -143,6 +143,7 @@ class ShillScoreService:
                         symbol=snapshot.symbol,
                         pool_name=snapshot.primary_pool_name,
                         token_address=token_address,
+                        price_change_24h_pct=snapshot.price_change_24h_pct,
                     )
             except Exception:
                 logger.warning("Failed to render price chart for %s", token_address, exc_info=True)

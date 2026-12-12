@@ -31,6 +31,7 @@ def test_fetch_token_snapshot_full_data():
                             "name": "Bonk",
                             "symbol": "BONK",
                             "price_usd": "0.000025",
+                            "price_change_percentage": {"h24": "-12.5"},
                             "total_reserve_in_usd": "1000000",
                             "volume_usd": {"h24": "5000000"},
                         }
@@ -108,6 +109,7 @@ def test_fetch_token_snapshot_full_data():
     assert snap.symbol == "BONK"
     assert snap.name == "Bonk"
     assert snap.price_usd == pytest.approx(0.000025)
+    assert snap.price_change_24h_pct == pytest.approx(-12.5)
     assert snap.liquidity_usd == pytest.approx(1000000.0)
     assert snap.volume_24h_usd == pytest.approx(5000000.0)
     assert snap.pool_age_hours == pytest.approx(240.0)
@@ -215,6 +217,7 @@ def test_fetch_token_snapshot_no_pool_fallback_for_liquidity_or_volume():
     snap = asyncio.run(run())
     assert snap.liquidity_usd is None
     assert snap.volume_24h_usd is None
+    assert snap.price_change_24h_pct is None
     assert snap.primary_pool_name == "BONK / SOL"
     assert snap.pool_age_hours == pytest.approx(240.0)
 
