@@ -164,6 +164,7 @@ def format_help_message() -> str:
         "• /stats (or /s): Group verdicts &amp; 1h/24h outcomes\n"
         "• /leaderboard (or /lb): Group <b>ShillScore</b> rankings\n"
         "• /help (or /h): Show this guide\n\n"
+        "<i>In groups, each person can submit 5 token checks per UTC day. Reposts count toward this limit; up to 3 addresses are checked per message.</i>\n\n"
         "<b>Verdict Rules</b>\n"
         "🟢 PASS  •  🟡 CAUTION  •  🔴 AVOID\n"
         "<i>PASS means the listed checks met their thresholds in available data. It is not a safety guarantee or contract audit.</i>\n"

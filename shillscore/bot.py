@@ -44,6 +44,7 @@ from shillscore.solana import extract_solana_addresses, is_valid_solana_address
 logger = logging.getLogger(__name__)
 
 MAX_ADDRESSES_PER_MESSAGE = 3
+DAILY_GROUP_CALL_LIMIT = 5
 SERVICE_KEY = "shillscore_service"
 RECHECKER_KEY = "recheck_runner"
 
@@ -350,7 +351,19 @@ async def _process_addresses(
     sharer_id, sharer_username, sharer_name = _extract_sharer_identity(update)
     capped = addresses[:MAX_ADDRESSES_PER_MESSAGE]
 
-    await _send_typing(update)
+    daily_limit_skipped = 0
+    if str(chat.type) in {"group", "supergroup"} and capped:
+        accepted, _remaining = service.db.reserve_daily_call_slots(
+            chat_id=int(chat.id),
+            user_id=sharer_id,
+            requested=len(capped),
+            limit=DAILY_GROUP_CALL_LIMIT,
+        )
+        daily_limit_skipped = len(capped) - accepted
+        capped = capped[:accepted]
+
+    if capped:
+        await _send_typing(update)
 
     for addr in capped:
         escaped_addr = html.escape(addr, quote=False)
@@ -392,13 +405,19 @@ async def _process_addresses(
         else:
             await _reply(msg, payload.text, reply_markup=markup)
 
+    notices: list[str] = []
     if len(addresses) > MAX_ADDRESSES_PER_MESSAGE:
-        await _reply(
-            msg,
+        notices.append(
             f"<i>Checked the first {MAX_ADDRESSES_PER_MESSAGE} addresses "
-            f"({len(addresses) - MAX_ADDRESSES_PER_MESSAGE} skipped).</i>\n\n"
-            f"<i>{ATTRIBUTION_LINE}</i>",
+            f"({len(addresses) - MAX_ADDRESSES_PER_MESSAGE} skipped).</i>"
         )
+    if daily_limit_skipped:
+        notices.append(
+            f"⏳ <i>Daily group limit: {DAILY_GROUP_CALL_LIMIT} token checks per person. "
+            f"{daily_limit_skipped} address(es) skipped; the limit resets at 00:00 UTC.</i>"
+        )
+    if notices:
+        await _reply(msg, "\n\n".join([*notices, f"<i>{ATTRIBUTION_LINE}</i>"]))
 
 
 def build_application(

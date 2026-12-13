@@ -9,6 +9,7 @@ Built during the hackathon from 1 Dec 2026.
 ## Features
 
 - **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>` (`/c`).
+- **Daily Group Call Limit**: Each person can submit up to 5 token checks per group per UTC day. Every submitted address counts, including repeats; direct messages are not capped.
 - **Transparent Risk Snapshot**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority** against fixed thresholds. Missing data never counts as `PASS`.
 - **CoinGecko GT Score**: Shows the token's GT Score in the risk snapshot when available and stores it with the check in SQLite. It is display only and does not affect the verdict.
 - **Persistent 1h & 24h Rechecks**: All checks, entry prices, and pending 1h/24h recheck deadlines are stored in SQLite (`data/shillscore.db` by default) and automatically resume after bot restarts.
@@ -127,6 +128,8 @@ For scheduled **1h** and **24h** price rechecks, the background worker only call
 - `/stats`, `/s`: Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens (with inline **Refresh** / **ShillScore** buttons).
 - `/leaderboard`, `/lb`: Show this group's **ShillScore** rankings (with inline **Refresh** / **Group Stats** buttons).
 - Verdict replies use Telegram HTML with tap-to-copy mint addresses, status badges, and quick inline links to **GeckoTerminal**, **Solscan**, and **DexScreener**. When primary-pool OHLCV data is available, the verdict is sent as the photo caption on a Pillow-rendered price chart with a semi-transparent verdict stamp (`PASS`, `CAUTION`, or `AVOID`) and a `Data by CoinGecko API` footer strip; otherwise it falls back to a text-only reply. Bot commands (including `/c`, `/s`, `/lb`, `/h`) are automatically registered in Telegram's `/` menu on startup.
+
+In groups, each person can submit up to **5 token checks per UTC day**. Every submitted address counts, including duplicate token addresses, and the limit resets at **00:00 UTC**. The existing per-message limit remains **3 unique addresses**. Private chats are not subject to the group cap.
 
 ---
 

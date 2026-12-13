@@ -189,6 +189,14 @@ class Database:
                     return_24h_pct REAL
                 );
 
+                CREATE TABLE IF NOT EXISTS daily_call_usage (
+                    chat_id INTEGER NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    usage_date TEXT NOT NULL,
+                    calls_used INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (chat_id, user_id, usage_date)
+                );
+
                 CREATE UNIQUE INDEX IF NOT EXISTS idx_first_call_per_group_token
                 ON token_checks(chat_id, token_address)
                 WHERE is_first_group_call = 1;
@@ -212,10 +220,67 @@ class Database:
                     self._conn.execute(f"ALTER TABLE token_checks ADD COLUMN {col_name} TEXT;")
             if "gt_score" not in cols:
                 self._conn.execute("ALTER TABLE token_checks ADD COLUMN gt_score REAL;")
+            self._conn.execute(
+                """
+                INSERT OR IGNORE INTO daily_call_usage (chat_id, user_id, usage_date, calls_used)
+                SELECT chat_id, sharer_user_id, substr(created_at, 1, 10), COUNT(*)
+                FROM token_checks
+                GROUP BY chat_id, sharer_user_id, substr(created_at, 1, 10)
+                """
+            )
 
     def close(self) -> None:
         with self._lock:
             self._conn.close()
+
+    def reserve_daily_call_slots(
+        self,
+        *,
+        chat_id: int,
+        user_id: int,
+        requested: int,
+        limit: int,
+        now: datetime | None = None,
+    ) -> tuple[int, int]:
+        """Reserve up to ``limit`` submitted checks for one user/group UTC day.
+
+        Returns (accepted_slots, remaining_slots). Reservations happen before API
+        requests, so failed lookups still consume a slot and concurrent updates
+        cannot push a user over the limit.
+        """
+        if requested < 0:
+            raise ValueError("requested must be >= 0")
+        if limit < 1:
+            raise ValueError("limit must be >= 1")
+
+        usage_date = (now or _utc_now()).astimezone(timezone.utc).date().isoformat()
+        with self._lock:
+            self._conn.execute("BEGIN IMMEDIATE;")
+            try:
+                row = self._conn.execute(
+                    """
+                    SELECT calls_used FROM daily_call_usage
+                    WHERE chat_id = ? AND user_id = ? AND usage_date = ?
+                    """,
+                    (chat_id, user_id, usage_date),
+                ).fetchone()
+                used = int(row["calls_used"]) if row is not None else 0
+                accepted = min(requested, max(0, limit - used))
+                if accepted:
+                    self._conn.execute(
+                        """
+                        INSERT INTO daily_call_usage (chat_id, user_id, usage_date, calls_used)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(chat_id, user_id, usage_date)
+                        DO UPDATE SET calls_used = calls_used + excluded.calls_used
+                        """,
+                        (chat_id, user_id, usage_date, accepted),
+                    )
+                self._conn.execute("COMMIT;")
+                return accepted, max(0, limit - used - accepted)
+            except Exception:
+                self._conn.execute("ROLLBACK;")
+                raise
 
     def log_token_check(
         self,
