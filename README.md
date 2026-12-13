@@ -8,7 +8,7 @@ Built during the hackathon from 1 Dec 2026.
 
 ## Features
 
-- **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>` (`/c`).
+- **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>` (`/c`). Dexscreener Solana pair links are resolved to their token mint before checking.
 - **Daily Group Call Limit**: Each person can submit up to 5 token checks per group per UTC day. Every submitted address counts, including repeats; direct messages are not capped.
 - **Transparent Risk Snapshot**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority** against fixed thresholds. Missing data never counts as `PASS`.
 - **CoinGecko GT Score**: Shows the token's GT Score in the risk snapshot when available and stores it with the check in SQLite. It is display only and does not affect the verdict.
@@ -112,6 +112,10 @@ ShillScore queries the **CoinGecko Pro / Onchain API** (`https://pro-api.coingec
    Fetches 15-minute OHLCV candles for the primary pool to draw the price chart image sent with the verdict caption (falls back to text-only if unavailable).
 
 For scheduled **1h** and **24h** price rechecks, the background worker only calls `GET /onchain/networks/solana/tokens/{address}` (and caches prices per token within each polling batch) to conserve API credits.
+
+## Dexscreener URL Resolution
+
+Dexscreener Solana URLs contain a pair address, which can differ from the token mint. When a Dexscreener URL is posted or passed to `/check`, ShillScore looks up that pair through Dexscreener's public `GET /latest/dex/pairs/solana/{pairId}` endpoint and checks the pair's token mint with CoinGecko. If the URL uses normalized address casing, it can fall back to Dexscreener's search endpoint and only accepts an exact case-insensitive pair-address match. This lookup does not require another API key. If Dexscreener cannot resolve the pair, ShillScore falls back to the address in the URL.
 
 ---
 

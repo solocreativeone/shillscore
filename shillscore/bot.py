@@ -24,6 +24,7 @@ from shillscore.chart import render_price_chart
 from shillscore.coingecko import CoinGeckoAPIError, CoinGeckoClient
 from shillscore.config import Config
 from shillscore.db import Database
+from shillscore.dexscreener import DexScreenerClient, extract_dexscreener_pair_ids
 from shillscore.formatting import (
     ATTRIBUTION_LINE,
     MAX_TELEGRAM_CAPTION_LEN,
@@ -39,7 +40,7 @@ from shillscore.formatting import (
 )
 from shillscore.rechecker import RecheckRunner
 from shillscore.rules import evaluate_snapshot
-from shillscore.solana import extract_solana_addresses, is_valid_solana_address
+from shillscore.solana import extract_solana_addresses
 
 logger = logging.getLogger(__name__)
 
@@ -83,9 +84,37 @@ class VerdictReplyPayload:
 class ShillScoreService:
     """Core token check, logging, stats, and leaderboard orchestration."""
 
-    def __init__(self, db: Database, coingecko: CoinGeckoClient) -> None:
+    def __init__(
+        self,
+        db: Database,
+        coingecko: CoinGeckoClient,
+        dexscreener: DexScreenerClient | None = None,
+    ) -> None:
         self.db = db
         self.coingecko = coingecko
+        self.dexscreener = dexscreener
+
+    async def resolve_addresses(self, text: str, *, include_programs: bool = False) -> list[str]:
+        """Extract token addresses and resolve Dexscreener pair URLs when configured."""
+        addresses = extract_solana_addresses(text, include_programs=include_programs)
+        if not self.dexscreener or not addresses:
+            return addresses
+
+        for pair_id in extract_dexscreener_pair_ids(text)[:MAX_ADDRESSES_PER_MESSAGE]:
+            if pair_id not in addresses:
+                continue
+            try:
+                token_address = await self.dexscreener.resolve_solana_pair_token(pair_id)
+            except Exception:
+                logger.warning("Failed to resolve Dexscreener pair %s", pair_id, exc_info=True)
+                token_address = None
+            if token_address:
+                addresses = [
+                    token_address if address == pair_id else address
+                    for address in addresses
+                ]
+
+        return list(dict.fromkeys(addresses))
 
     async def check_and_record_with_chart(
         self,
@@ -243,13 +272,9 @@ async def check_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         return
 
     raw_arg = " ".join(context.args).strip() if context.args else ""
-    address: str | None = None
-    if is_valid_solana_address(raw_arg):
-        address = raw_arg
-    else:
-        found = extract_solana_addresses(raw_arg, include_programs=True)
-        if found:
-            address = found[0]
+    service = _get_service(context)
+    found = await service.resolve_addresses(raw_arg, include_programs=True)
+    address = found[0] if found else None
 
     if not address:
         await _reply(msg, format_usage_check_message())
@@ -330,7 +355,7 @@ async def handle_text_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     text = msg.text or msg.caption or ""
-    addresses = extract_solana_addresses(text)
+    addresses = await _get_service(context).resolve_addresses(text)
     if not addresses:
         return
 
@@ -425,6 +450,7 @@ def build_application(
     *,
     db: Database | None = None,
     coingecko: CoinGeckoClient | None = None,
+    dexscreener: DexScreenerClient | None = None,
 ) -> Application[Any, Any, Any, Any, Any, Any]:
     """Build and configure the python-telegram-bot Application."""
     database = db or Database(config.database_path)
@@ -433,7 +459,10 @@ def build_application(
         base_url=config.coingecko_base_url,
         timeout_seconds=config.http_timeout_seconds,
     )
-    service = ShillScoreService(database, cg_client)
+    dex_client = dexscreener or DexScreenerClient(
+        timeout_seconds=config.http_timeout_seconds,
+    )
+    service = ShillScoreService(database, cg_client, dex_client)
     rechecker = RecheckRunner(
         database,
         cg_client,
@@ -461,6 +490,7 @@ def build_application(
     async def post_shutdown(app: Application) -> None:
         await app.bot_data[RECHECKER_KEY].stop()
         await app.bot_data[SERVICE_KEY].coingecko.close()
+        await app.bot_data[SERVICE_KEY].dexscreener.close()
         app.bot_data[SERVICE_KEY].db.close()
 
     app = (
