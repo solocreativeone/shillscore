@@ -1,6 +1,6 @@
 # ShillScore
 
-A lightweight Python Telegram bot (built for **Termux** with pure-Python dependencies, no Rust or C compilation required) that creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit.
+A cross-platform Python Telegram bot that creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. It runs on Linux, macOS, Windows, and Android through Termux. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit.
 
 Built during the hackathon from 1 Dec 2026.
 
@@ -18,27 +18,43 @@ Built during the hackathon from 1 Dec 2026.
 
 ---
 
-## Setup (Termux)
+## Supported Platforms
 
-### 1. Install Python, Pillow & Certificates in Termux
+ShillScore requires **Python 3.10 or newer** and an internet connection. The bot can run on Linux, macOS, Windows, or Android using Termux. It uses Python's built-in SQLite support and Pillow for chart images. Pillow is installed with the project dependencies; on Termux, install it from the Termux package manager if pip cannot provide a compatible build.
+
+The bot must keep running to receive messages and perform scheduled rechecks. A laptop or phone is suitable for development and demos; for a continuously available bot, run it on an always-on machine or server. Keep the database file on persistent storage so checks and pending rechecks survive restarts.
+
+## Setup
+
+### 1. Install Python
+
+Install Python 3.10+ for your operating system. On Termux, install it with `pkg install python`; install Git if you need to clone the repository.
+
+### 2. Create a virtual environment and install dependencies
+
+Run these commands from the project directory.
+
+**Linux, macOS, or Termux:**
 
 ```bash
-pkg update && pkg upgrade
-pkg install python python-pillow git ca-certificates
-```
-
-### 2. Initialize Repo & Virtual Environment
-
-```bash
-cd ~/shillscore
-git init
-python -m venv --system-site-packages .venv
+python3 -m venv .venv
 source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
 ```
 
-Dependencies in `requirements.txt` (`python-telegram-bot`, `httpx`, `python-dotenv`, `pytest`) are pure Python, and `python-pillow` is installed via Termux `pkg` so no Rust or C compilation is required.
+**Windows PowerShell:**
+
+```powershell
+py -3 -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"
+```
+
+If PowerShell blocks environment activation, use `.venv\Scripts\python.exe -m pip install -e ".[dev]"` and `.venv\Scripts\python.exe -m shillscore` without activating it.
+
+**Termux note:** If Pillow installation fails, install the Termux build with `pkg install python-pillow`, create the virtual environment with `python -m venv --system-site-packages .venv`, activate it, then run `python -m pip install -e ".[dev]"`.
 
 ### 3. Configure `.env`
 
@@ -73,8 +89,7 @@ To allow the bot to detect Solana token addresses posted in regular Telegram gro
 ### 5. Run Tests & Start the Bot
 
 ```bash
-source .venv/bin/activate
-pytest -v
+python -m pytest -v
 python -m shillscore
 ```
 
