@@ -157,7 +157,7 @@ def format_help_message() -> str:
     """Return mobile-friendly HTML help and rules overview."""
     return (
         "🛡️ <b>ShillScore</b>\n"
-        "<i>Solana token safety checker &amp; group call leaderboard</i>\n\n"
+        "<i>Solana token risk snapshots &amp; group call tracking</i>\n\n"
         "<b>How to Use</b>\n"
         "Paste any Solana token address or DEX link in chat, or run:\n"
         "• /check (or /c) <code>&lt;address&gt;</code>: Scan a token\n"
@@ -166,7 +166,7 @@ def format_help_message() -> str:
         "• /help (or /h): Show this guide\n\n"
         "<b>Verdict Rules</b>\n"
         "🟢 PASS  •  🟡 CAUTION  •  🔴 AVOID\n"
-        "<i>Missing or unknown data never counts as PASS.</i>\n"
+        "<i>PASS means the listed checks met their thresholds in available data. It is not a safety guarantee or contract audit.</i>\n"
         "<blockquote>"
         f"• <b>Token Liquidity (Total Reserve):</b> 🟢 ≥${LIQUIDITY_PASS_MIN_USD / 1000:.0f}k | 🟡 ≥${LIQUIDITY_CAUTION_MIN_USD / 1000:.0f}k | 🔴 &lt;${LIQUIDITY_CAUTION_MIN_USD / 1000:.0f}k\n"
         f"• <b>Token 24h Volume:</b> 🟢 ≥${VOLUME_24H_PASS_MIN_USD / 1000:.0f}k | 🟡 ≥${VOLUME_24H_CAUTION_MIN_USD / 1000:.0f}k | 🔴 &lt;${VOLUME_24H_CAUTION_MIN_USD / 1000:.0f}k\n"
@@ -219,7 +219,12 @@ def format_verdict_reply(
     if snapshot.primary_pool_name:
         lines.append(f"🏊 Primary Pool: <b>{_esc(snapshot.primary_pool_name)}</b>")
 
-    lines.extend(["", "<b>Safety Checks</b>"])
+    lines.extend([
+        "",
+        "<i>Risk snapshot from available CoinGecko data and fixed thresholds; not a safety guarantee or contract audit.</i>",
+        "",
+        "<b>Safety Checks</b>",
+    ])
 
     if not snapshot.found:
         lines.append("⛔ Token not found on CoinGecko Solana Onchain API.")

@@ -1,6 +1,6 @@
 # ShillScore
 
-A lightweight Python Telegram bot (built for **Termux** with pure-Python dependencies, no Rust or C compilation required) that checks Solana token addresses using the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards.
+A lightweight Python Telegram bot (built for **Termux** with pure-Python dependencies, no Rust or C compilation required) that creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit.
 
 Built during the hackathon from 1 Dec 2026.
 
@@ -9,8 +9,8 @@ Built during the hackathon from 1 Dec 2026.
 ## Features
 
 - **Automatic Group & DM Detection**: Detects Solana token addresses pasted in messages or DEX/explorer URLs (up to 3 unique addresses per message) as well as `/check <address>` (`/c`).
-- **Fixed, Transparent Rules**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority**. Missing data never counts as `PASS`.
-- **CoinGecko GT Score**: Shows the token's GT Score in Safety Checks when available and stores it with the check in SQLite. It is display only and does not affect the verdict.
+- **Transparent Risk Snapshot**: Evaluates **Token Liquidity (Total Reserve)**, **Token 24h Volume**, **Oldest Pool Age**, **Top-10 Holders (% Supply)**, **Mint Authority**, and **Freeze Authority** against fixed thresholds. Missing data never counts as `PASS`.
+- **CoinGecko GT Score**: Shows the token's GT Score in the risk snapshot when available and stores it with the check in SQLite. It is display only and does not affect the verdict.
 - **Persistent 1h & 24h Rechecks**: All checks, entry prices, and pending 1h/24h recheck deadlines are stored in SQLite (`data/shillscore.db` by default) and automatically resume after bot restarts.
 - **Per-Group `/stats` & `/leaderboard` (ShillScore)**: Every group/chat has isolated statistics and a **ShillScore** leaderboard.
 - **Price Chart Photo & Verdict Stamp**: Fetches primary-pool OHLCV candles from CoinGecko, renders a candlestick/price chart via Pillow with a large semi-transparent `PASS` / `CAUTION` / `AVOID` stamp and a `Data by CoinGecko API` footer strip, and sends it with the verdict as the caption (falling back to text-only if chart data is missing).
@@ -117,7 +117,7 @@ For scheduled **1h** and **24h** price rechecks, the background worker only call
 
 ## Verdict Rules & Fixed Thresholds
 
-Each token is evaluated on four token/pool/holder metrics plus two Solana authority checks:
+Each token gets a risk snapshot from four token/pool/holder metrics plus two Solana authority checks. `PASS` means only that all six checks have known data and meet the listed thresholds; it does not guarantee that a token is safe:
 
 | Metric | PASS | CAUTION | AVOID | Missing / Unknown Data |
 | :--- | :--- | :--- | :--- | :--- |
@@ -160,7 +160,7 @@ Each token is evaluated on four token/pool/holder metrics plus two Solana author
 - **Token-level liquidity & page-1 pools**: **Token Liquidity (Total Reserve)** (`total_reserve_in_usd`) and **Token 24h Volume** (`volume_usd.h24`) come from the token endpoint, while **Oldest Pool Age** and the **Primary Pool** display name/chart pool are derived from the pools returned on page 1 of `/tokens/{address}/pools`.
 - **Chart availability**: Price charts require at least 2 OHLCV candles from the primary pool; if OHLCV data is missing or unavailable, the bot sends the text verdict without an image.
 - **Recheck timing & retries**: 1h and 24h rechecks run only while the bot is running (polling SQLite every `RECHECK_POLL_SECONDS`, up to 50 due tasks per pass, max 3 attempts per horizon). Tokens that cannot be priced after 3 attempts or lacked a valid entry price are marked `unresolved`.
-- **Heuristic rules only**: Fixed thresholds highlight basic liquidity, volume, pool age, holder concentration, and authority flags; they are not financial advice or a full contract audit.
+- **Risk snapshot only**: Fixed thresholds summarize basic liquidity, volume, pool age, holder concentration, and authority flags from CoinGecko data. A `PASS` is not a safety guarantee, financial advice, or a full contract audit.
 
 ---
 
