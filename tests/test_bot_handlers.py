@@ -265,7 +265,7 @@ def test_group_message_detection_and_commands(tmp_path):
             stats_call = stats_upd.effective_message.reply_calls[0]
             stats_reply = stats_call["text"]
             assert "Checks: <b>2</b>" in stats_reply
-            assert "Unique calls: <b>1</b>" in stats_reply
+            assert "Unique calls: <b>1 call</b>" in stats_reply
             assert stats_call["reply_markup"] is not None
             assert ATTRIBUTION_LINE in stats_reply
 
