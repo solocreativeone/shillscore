@@ -206,6 +206,32 @@ class CoinGeckoClient:
         attrs = ((payload.get("data") or {}).get("attributes")) or {}
         return _parse_float(attrs.get("price_usd"), allow_zero=False)
 
+    async def get_token_price_usd_with_error(
+        self, token_address: str
+    ) -> tuple[float | None, str | None]:
+        """Fetch a price and a URL-free reason when the response has no usable price."""
+        try:
+            payload, error = await self._request_json(
+                f"/onchain/networks/{self.NETWORK}/tokens/{token_address}"
+            )
+        except CoinGeckoAPIError as exc:
+            return None, f"HTTP {exc.status_code}" if exc.status_code else type(exc).__name__
+
+        if error:
+            reason = error.rsplit(": ", 1)[-1]
+            if reason.startswith("network error (") and reason.endswith(")"):
+                reason = reason[len("network error ("):-1]
+            elif reason == "not found (404)":
+                reason = "HTTP 404"
+            elif reason == "invalid JSON response":
+                reason = "InvalidJSONResponse"
+            return None, reason
+        if not payload:
+            return None, "EmptyResponse"
+        attrs = ((payload.get("data") or {}).get("attributes")) or {}
+        price = _parse_float(attrs.get("price_usd"), allow_zero=False)
+        return (price, None) if price is not None else (None, "MissingOrInvalidPrice")
+
     async def fetch_pool_ohlcv(
         self,
         pool_address: str,

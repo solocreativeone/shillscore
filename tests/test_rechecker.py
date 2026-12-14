@@ -1,6 +1,7 @@
 """Tests for the background RecheckRunner."""
 
 import asyncio
+import logging
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -101,4 +102,58 @@ def test_rechecker_resolves_and_caches_prices(tmp_path):
     assert s2.resolved_1h == 1
     assert s2.median_1h_pct == pytest.approx(50.0)
     assert c1.check_id != c2.check_id != c3.check_id
+    db.close()
+
+
+def test_rechecker_retries_http_failures_and_logs_safe_reason(tmp_path, caplog):
+    db = Database(str(tmp_path / "recheck-retries.db"))
+    created = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    logged = db.log_token_check(
+        chat_id=-1,
+        chat_type="group",
+        message_id=1,
+        sharer_user_id=10,
+        sharer_username="alice",
+        sharer_display_name="Alice",
+        token_address="TokAAA1111111111111111111111111111111111111",
+        token_symbol="AAA",
+        token_name="Token AAA",
+        verdict="PASS",
+        reasons=["ok"],
+        liquidity_usd=100_000.0,
+        volume_24h_usd=50_000.0,
+        pool_age_hours=100.0,
+        top10_holders_pct=20.0,
+        entry_price_usd=2.0,
+        created_at=created,
+    )
+
+    class FailingPriceClient:
+        calls = 0
+
+        async def get_token_price_usd_with_error(self, token_address):
+            self.calls += 1
+            return None, "HTTP 503"
+
+    client = FailingPriceClient()
+    runner = RecheckRunner(db, client)  # type: ignore[arg-type]
+    due = created + timedelta(hours=1)
+    caplog.set_level(logging.WARNING, logger="shillscore.rechecker")
+
+    async def run():
+        assert await runner.run_once(now=due) == 1
+        assert await runner.run_once(now=due + timedelta(minutes=9)) == 0
+        assert await runner.run_once(now=due + timedelta(minutes=10)) == 1
+        for minute in range(20, 181, 10):
+            assert await runner.run_once(now=due + timedelta(minutes=minute)) == 1
+
+    asyncio.run(run())
+    assert client.calls == 19
+    assert "HTTP 503" in caplog.text
+    assert "TokAAA" not in caplog.text
+    assert "test-key" not in caplog.text
+    assert db._conn.execute(
+        "SELECT recheck_1h_status, recheck_1h_attempts FROM token_checks WHERE id = ?",
+        (logged.check_id,),
+    ).fetchone()[:] == ("unresolved", 19)
     db.close()

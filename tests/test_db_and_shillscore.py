@@ -92,6 +92,8 @@ def test_existing_database_migrates_gt_score_column(tmp_path):
         for row in migrated._conn.execute("PRAGMA table_info(token_checks)").fetchall()
     }
     assert "gt_score" in columns
+    assert "price_1h_fetched_at" in columns
+    assert "price_24h_fetched_at" in columns
     migrated.close()
 
 
@@ -115,6 +117,9 @@ def test_pending_rechecks_survive_restart(tmp_path):
         logged.check_id, "1h", 3.0, checked_at=t0 + timedelta(hours=2)
     )
     assert status_1h == "resolved"
+    assert db2._conn.execute(
+        "SELECT price_1h_fetched_at FROM token_checks WHERE id = ?", (logged.check_id,)
+    ).fetchone()[0] == (t0 + timedelta(hours=2)).isoformat()
 
     # 24h is still pending until T0 + 24h
     assert db2.get_due_rechecks(now=t0 + timedelta(hours=23)) == []
@@ -122,6 +127,69 @@ def test_pending_rechecks_survive_restart(tmp_path):
     assert len(due_24) == 1
     assert due_24[0].horizon == "24h"
     db2.close()
+
+
+def test_recheck_retries_every_10_minutes_for_three_hours(tmp_path):
+    db = Database(str(tmp_path / "retry-window.db"))
+    created = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    logged = _log_call(db, entry_price=2.0, created_at=created)
+    due = created + timedelta(hours=1)
+
+    for attempt in range(18):
+        at = due + timedelta(minutes=attempt * 10)
+        assert len(db.get_due_rechecks(now=at)) == 1
+        assert db.record_recheck_price(logged.check_id, "1h", None, checked_at=at) == "pending"
+        assert db.get_due_rechecks(now=at + timedelta(minutes=9)) == []
+
+    final_attempt = due + timedelta(hours=3)
+    assert len(db.get_due_rechecks(now=final_attempt)) == 1
+    assert db.record_recheck_price(
+        logged.check_id, "1h", 3.0, checked_at=final_attempt
+    ) == "resolved"
+    assert db.get_due_rechecks(now=final_attempt + timedelta(minutes=10)) == []
+    fetched_at = db._conn.execute(
+        "SELECT price_1h_fetched_at FROM token_checks WHERE id = ?", (logged.check_id,)
+    ).fetchone()[0]
+    assert fetched_at == final_attempt.isoformat()
+    db.close()
+
+
+def test_price_fetched_after_retry_window_is_unresolved(tmp_path):
+    db = Database(str(tmp_path / "stale-price.db"))
+    created = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    logged = _log_call(db, entry_price=2.0, created_at=created)
+    after_deadline = created + timedelta(hours=4, minutes=1)
+
+    status = db.record_recheck_price(
+        logged.check_id, "1h", 3.0, checked_at=after_deadline
+    )
+    assert status == "unresolved"
+    row = db._conn.execute(
+        "SELECT price_1h_usd, price_1h_fetched_at, return_1h_pct "
+        "FROM token_checks WHERE id = ?",
+        (logged.check_id,),
+    ).fetchone()
+    assert row["price_1h_usd"] is None
+    assert row["price_1h_fetched_at"] is None
+    assert row["return_1h_pct"] is None
+    db.close()
+
+
+def test_late_retry_waits_ten_minutes_after_last_attempt(tmp_path):
+    db = Database(str(tmp_path / "late-retry.db"))
+    created = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    logged = _log_call(db, entry_price=2.0, created_at=created)
+    due = created + timedelta(hours=1)
+    assert db.record_recheck_price(logged.check_id, "1h", None, checked_at=due) == "pending"
+
+    delayed_attempt = due + timedelta(minutes=25)
+    assert len(db.get_due_rechecks(now=delayed_attempt)) == 1
+    assert db.record_recheck_price(
+        logged.check_id, "1h", None, checked_at=delayed_attempt
+    ) == "pending"
+    assert db.get_due_rechecks(now=delayed_attempt + timedelta(minutes=9)) == []
+    assert len(db.get_due_rechecks(now=delayed_attempt + timedelta(minutes=10))) == 1
+    db.close()
 
 
 def test_shillscore_median_threshold_and_unresolved(tmp_path):
@@ -134,23 +202,27 @@ def test_shillscore_median_threshold_and_unresolved(tmp_path):
     a3 = _log_call(db, chat_id=-1, user_id=1, display_name="Alice", token_address="T3", token_symbol="TK3", entry_price=10.0, created_at=t0)
     a4 = _log_call(db, chat_id=-1, user_id=1, display_name="Alice", token_address="T4", token_symbol="DEAD", entry_price=1.0, created_at=t0)
 
-    db.record_recheck_price(a1.check_id, "24h", 2.0)   # +100%
-    db.record_recheck_price(a2.check_id, "24h", 1.0)   # -50%
-    db.record_recheck_price(a3.check_id, "24h", 12.0)  # +20%
-    # Simulate 3 failed attempts for DEAD token -> unresolved
-    for _ in range(3):
-        st = db.record_recheck_price(a4.check_id, "24h", None)
+    due_24h = t0 + timedelta(hours=24)
+    db.record_recheck_price(a1.check_id, "24h", 2.0, checked_at=due_24h)   # +100%
+    db.record_recheck_price(a2.check_id, "24h", 1.0, checked_at=due_24h)   # -50%
+    db.record_recheck_price(a3.check_id, "24h", 12.0, checked_at=due_24h)  # +20%
+    # Simulate failures every 10 minutes through the 3-hour retry window.
+    for retry in range(19):
+        st = db.record_recheck_price(
+            a4.check_id, "24h", None,
+            checked_at=due_24h + timedelta(minutes=retry * 10),
+        )
     assert st == "unresolved"
 
     # Bob: 3 first-share calls -> +50%, +50%, +50% -> median = +50%
     for idx in range(3):
         b = _log_call(db, chat_id=-1, user_id=2, display_name="Bob", token_address=f"B{idx}", token_symbol=f"B{idx}", entry_price=1.0, created_at=t0)
-        db.record_recheck_price(b.check_id, "24h", 1.5)
+        db.record_recheck_price(b.check_id, "24h", 1.5, checked_at=due_24h)
 
     # Carol: only 2 calls (should be unranked, not ranked)
     for idx in range(2):
         c = _log_call(db, chat_id=-1, user_id=3, display_name="Carol", token_address=f"C{idx}", token_symbol=f"C{idx}", entry_price=1.0, created_at=t0)
-        db.record_recheck_price(c.check_id, "24h", 5.0)
+        db.record_recheck_price(c.check_id, "24h", 5.0, checked_at=due_24h)
 
     # Duplicate share by Carol of T1 in same group must NOT count
     dup = _log_call(db, chat_id=-1, user_id=3, display_name="Carol", token_address="T1", token_symbol="TK1", entry_price=1.0, created_at=t0)

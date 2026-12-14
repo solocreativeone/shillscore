@@ -14,7 +14,8 @@ from typing import Literal
 Horizon = Literal["1h", "24h"]
 RecheckStatus = Literal["pending", "resolved", "unresolved"]
 
-MAX_RECHECK_ATTEMPTS = 3
+RECHECK_RETRY_INTERVAL = timedelta(minutes=10)
+RECHECK_RETRY_WINDOW = timedelta(hours=3)
 MIN_RANKED_RESOLVED_CALLS = 3
 
 
@@ -179,12 +180,14 @@ class Database:
                     recheck_1h_status TEXT NOT NULL DEFAULT 'pending',
                     recheck_1h_attempts INTEGER NOT NULL DEFAULT 0,
                     recheck_1h_at TEXT,
+                    price_1h_fetched_at TEXT,
                     price_1h_usd REAL,
                     return_1h_pct REAL,
                     recheck_24h_due_at TEXT NOT NULL,
                     recheck_24h_status TEXT NOT NULL DEFAULT 'pending',
                     recheck_24h_attempts INTEGER NOT NULL DEFAULT 0,
                     recheck_24h_at TEXT,
+                    price_24h_fetched_at TEXT,
                     price_24h_usd REAL,
                     return_24h_pct REAL
                 );
@@ -220,6 +223,9 @@ class Database:
                     self._conn.execute(f"ALTER TABLE token_checks ADD COLUMN {col_name} TEXT;")
             if "gt_score" not in cols:
                 self._conn.execute("ALTER TABLE token_checks ADD COLUMN gt_score REAL;")
+            for col_name in ("price_1h_fetched_at", "price_24h_fetched_at"):
+                if col_name not in cols:
+                    self._conn.execute(f"ALTER TABLE token_checks ADD COLUMN {col_name} TEXT;")
             if {"chat_id", "sharer_user_id", "created_at"}.issubset(cols):
                 self._conn.execute(
                     """
@@ -397,20 +403,31 @@ class Database:
         now: datetime | None = None,
         limit: int = 50,
     ) -> list[PendingRecheck]:
-        """Return all pending 1h and 24h rechecks whose due_at <= now."""
+        """Return pending rechecks that are due for a retry or past their retry window."""
         now_iso = _to_iso((now or _utc_now()).astimezone(timezone.utc))
         tasks: list[PendingRecheck] = []
+        retry_minutes = int(RECHECK_RETRY_INTERVAL.total_seconds() // 60)
+        window_minutes = int(RECHECK_RETRY_WINDOW.total_seconds() // 60)
+        eligible = """recheck_{h}_status = 'pending'
+            AND datetime(recheck_{h}_due_at) <= datetime(?)
+            AND (
+                (recheck_{h}_at IS NULL AND datetime(recheck_{h}_due_at) <= datetime(?))
+                OR (recheck_{h}_at IS NOT NULL AND datetime(recheck_{h}_at, printf('+%d minutes', ?)) <= datetime(?))
+                OR datetime(recheck_{h}_due_at, '+{window} minutes') <= datetime(?)
+            )"""
+        eligible_1h = eligible.format(h="1h", window=window_minutes)
+        eligible_24h = eligible.format(h="24h", window=window_minutes)
 
         with self._lock:
             rows_1h = self._conn.execute(
-                """
+                f"""
                 SELECT id, token_address, entry_price_usd, recheck_1h_attempts, recheck_1h_due_at
                 FROM token_checks
-                WHERE recheck_1h_status = 'pending' AND recheck_1h_due_at <= ?
+                WHERE {eligible_1h}
                 ORDER BY recheck_1h_due_at ASC
                 LIMIT ?
                 """,
-                (now_iso, limit),
+                (now_iso, now_iso, retry_minutes, now_iso, now_iso, limit),
             ).fetchall()
 
             for row in rows_1h:
@@ -428,14 +445,14 @@ class Database:
             remaining = max(0, limit - len(tasks))
             if remaining > 0:
                 rows_24h = self._conn.execute(
-                    """
+                    f"""
                     SELECT id, token_address, entry_price_usd, recheck_24h_attempts, recheck_24h_due_at
                     FROM token_checks
-                    WHERE recheck_24h_status = 'pending' AND recheck_24h_due_at <= ?
+                    WHERE {eligible_24h}
                     ORDER BY recheck_24h_due_at ASC
                     LIMIT ?
                     """,
-                    (now_iso, remaining),
+                    (now_iso, now_iso, retry_minutes, now_iso, now_iso, remaining),
                 ).fetchall()
 
                 for row in rows_24h:
@@ -459,19 +476,19 @@ class Database:
         price_usd: float | None,
         *,
         checked_at: datetime | None = None,
-        max_attempts: int = MAX_RECHECK_ATTEMPTS,
     ) -> RecheckStatus:
         """Record a recheck result, returning the new status ('resolved', 'pending', or 'unresolved')."""
         checked_iso = _to_iso((checked_at or _utc_now()).astimezone(timezone.utc))
         prefix = "recheck_1h" if horizon == "1h" else "recheck_24h"
         price_col = "price_1h_usd" if horizon == "1h" else "price_24h_usd"
+        fetched_col = "price_1h_fetched_at" if horizon == "1h" else "price_24h_fetched_at"
         return_col = "return_1h_pct" if horizon == "1h" else "return_24h_pct"
 
         with self._lock:
             self._conn.execute("BEGIN IMMEDIATE;")
             try:
                 row = self._conn.execute(
-                    f"SELECT entry_price_usd, {prefix}_attempts FROM token_checks WHERE id = ?",
+                    f"SELECT entry_price_usd, {prefix}_attempts, {prefix}_due_at FROM token_checks WHERE id = ?",
                     (check_id,),
                 ).fetchone()
                 if row is None:
@@ -480,6 +497,9 @@ class Database:
 
                 entry_price = row["entry_price_usd"]
                 attempts = int(row[f"{prefix}_attempts"]) + 1
+                due_at = datetime.fromisoformat(str(row[f"{prefix}_due_at"])).astimezone(timezone.utc)
+                fetched_at = datetime.fromisoformat(checked_iso).astimezone(timezone.utc)
+                within_window = due_at <= fetched_at <= due_at + RECHECK_RETRY_WINDOW
 
                 # If entry price was never available, we cannot compute a return -> unresolved.
                 if entry_price is None or entry_price <= 0:
@@ -489,6 +509,7 @@ class Database:
                         SET {prefix}_status = 'unresolved',
                             {prefix}_attempts = ?,
                             {prefix}_at = ?,
+                            {fetched_col} = NULL,
                             {price_col} = ?,
                             {return_col} = NULL
                         WHERE id = ?
@@ -498,7 +519,7 @@ class Database:
                     self._conn.execute("COMMIT;")
                     return "unresolved"
 
-                if price_usd is not None and price_usd > 0:
+                if price_usd is not None and price_usd > 0 and within_window:
                     return_pct = ((price_usd - entry_price) / entry_price) * 100.0
                     self._conn.execute(
                         f"""
@@ -506,17 +527,22 @@ class Database:
                         SET {prefix}_status = 'resolved',
                             {prefix}_attempts = ?,
                             {prefix}_at = ?,
+                            {fetched_col} = ?,
                             {price_col} = ?,
                             {return_col} = ?
                         WHERE id = ?
                         """,
-                        (attempts, checked_iso, price_usd, return_pct, check_id),
+                        (attempts, checked_iso, checked_iso, price_usd, return_pct, check_id),
                     )
                     self._conn.execute("COMMIT;")
                     return "resolved"
 
-                # Price missing at recheck time: retry up to max_attempts, else mark unresolved.
-                new_status: RecheckStatus = "unresolved" if attempts >= max_attempts else "pending"
+                # Keep retrying on the 10-minute cadence until the 3-hour window ends.
+                new_status: RecheckStatus = (
+                    "unresolved"
+                    if fetched_at >= due_at + RECHECK_RETRY_WINDOW
+                    else "pending"
+                )
                 self._conn.execute(
                     f"""
                     UPDATE token_checks
@@ -532,6 +558,17 @@ class Database:
             except Exception:
                 self._conn.execute("ROLLBACK;")
                 raise
+
+    def expire_recheck(self, check_id: int, horizon: Horizon, *, checked_at: datetime) -> None:
+        """Mark a pending recheck unresolved after its three-hour fetch window expires."""
+        checked_iso = _to_iso(checked_at.astimezone(timezone.utc))
+        prefix = "recheck_1h" if horizon == "1h" else "recheck_24h"
+        with self._lock:
+            self._conn.execute(
+                f"""UPDATE token_checks SET {prefix}_status = 'unresolved', {prefix}_at = ?
+                    WHERE id = ? AND {prefix}_status = 'pending'""",
+                (checked_iso, check_id),
+            )
 
     def get_group_stats(self, chat_id: int) -> GroupStats:
         """Return per-group /stats across all verdicts and 1h/24h recheck outcomes."""
