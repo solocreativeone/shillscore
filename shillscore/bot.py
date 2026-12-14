@@ -9,7 +9,7 @@ from typing import Any
 
 from telegram import BotCommand, InlineKeyboardMarkup, Message, Update
 from telegram.constants import ChatAction, ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError
 from telegram.ext import (
     Application,
     ApplicationBuilder,
@@ -221,6 +221,28 @@ async def _reply(
         parse_mode=ParseMode.HTML,
         disable_web_page_preview=True,
         reply_markup=reply_markup,
+    )
+
+
+async def _application_error_handler(
+    update: object,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    """Log uncaught update errors without dumping expected network timeouts."""
+    error = context.error
+    update_id = getattr(update, "update_id", None)
+    if isinstance(error, NetworkError):
+        logger.warning(
+            "Telegram network request failed while processing update %s: %s",
+            update_id if update_id is not None else "unknown",
+            error.__class__.__name__,
+        )
+        return
+
+    logger.error(
+        "Unhandled error while processing update %s",
+        update_id if update_id is not None else "unknown",
+        exc_info=(type(error), error, error.__traceback__) if error is not None else None,
     )
 
 
@@ -512,5 +534,6 @@ def build_application(
     app.add_handler(
         MessageHandler((filters.TEXT | filters.CAPTION) & ~filters.COMMAND, handle_text_message)
     )
+    app.add_error_handler(_application_error_handler)
 
     return app

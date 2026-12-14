@@ -69,6 +69,10 @@ def _fmt_return(pct: float | None) -> str:
     return f"{sign}{pct:.1f}%"
 
 
+def _fmt_calls(count: int) -> str:
+    return f"{count} call" if count == 1 else f"{count} calls"
+
+
 def _truncate_html_lines(
     lines: list[str],
     footer: str,
@@ -273,9 +277,10 @@ def format_stats_reply(stats: GroupStats) -> str:
 
     lines = [
         "📊 <b>Group Stats (This Group)</b>",
-        f"Checks: <b>{stats.total_checks}</b>  •  Unique calls: <b>{stats.unique_calls}</b>",
+        f"Checks: <b>{stats.total_checks}</b>  •  Unique calls: <b>{_esc(_fmt_calls(stats.unique_calls))}</b>",
         "",
         "<b>⏱ Recheck Outcomes</b>",
+        "<i>A 0.0% return means no price movement was observed. Very illiquid tokens may have no trades, so this does not mean the token is safe.</i>",
         (
             f"• <b>1h:</b> {stats.resolved_1h} resolved (median <b>{_esc(_fmt_return(stats.median_1h_pct))}</b>) "
             f"• {stats.pending_1h} pending • {stats.unresolved_1h} unresolved"
@@ -290,7 +295,7 @@ def format_stats_reply(stats: GroupStats) -> str:
 
     for vs in stats.by_verdict:
         badge = _VERDICT_BADGE.get(vs.verdict, "•")  # type: ignore[arg-type]
-        lines.append(f"{badge} <b>{vs.verdict}</b> ({vs.count})")
+        lines.append(f"{badge} <b>{vs.verdict}</b> ({_esc(_fmt_calls(vs.count))})")
         lines.append(
             f"   1h: <b>{_esc(_fmt_return(vs.median_1h_pct))}</b> "
             f"({vs.resolved_1h} res, {vs.pending_1h} pend, {vs.unresolved_1h} unres)"
@@ -316,7 +321,7 @@ def format_stats_reply(stats: GroupStats) -> str:
 
 def _format_user_call_summary(user: UserShillScore) -> list[str]:
     counts = (
-        f"{user.total_calls} calls "
+        f"{_esc(_fmt_calls(user.total_calls))} "
         f"({user.resolved_calls} res, {user.pending_calls} pend, {user.unresolved_calls} unres)"
     )
     score_str = _esc(_fmt_return(user.shill_score_pct))
@@ -335,7 +340,7 @@ def format_leaderboard_reply(leaderboard: GroupLeaderboard) -> str:
             "🏆 <b>ShillScore Leaderboard (This Group)</b>\n\n"
             "No first-share token calls recorded in this group yet.\n"
             "<i>ShillScore = median 24h price return of first-share calls "
-            f"(min {MIN_RANKED_RESOLVED_CALLS} resolved calls to rank).</i>\n\n"
+            f"(min {MIN_RANKED_RESOLVED_CALLS} resolved calls to rank). A 0.0% return means no price movement was observed, not that a token is safe.</i>\n\n"
             f"<i>{ATTRIBUTION_LINE}</i>"
         )
 
@@ -343,7 +348,7 @@ def format_leaderboard_reply(leaderboard: GroupLeaderboard) -> str:
         "🏆 <b>ShillScore Leaderboard (This Group)</b>",
         (
             "<i>ShillScore = median 24h price return of first-share calls "
-            f"(min {MIN_RANKED_RESOLVED_CALLS} resolved calls to rank).</i>"
+            f"(min {MIN_RANKED_RESOLVED_CALLS} resolved calls to rank). A 0.0% return means no price movement was observed, not that a token is safe.</i>"
         ),
         "",
     ]
@@ -372,7 +377,7 @@ def format_leaderboard_reply(leaderboard: GroupLeaderboard) -> str:
 
     lines.append("")
     lines.append(
-        f"Calls: <b>{leaderboard.total_calls}</b> • Unresolved 24h: <b>{leaderboard.total_unresolved}</b>"
+        f"Calls: <b>{_esc(_fmt_calls(leaderboard.total_calls))}</b> • Unresolved 24h: <b>{leaderboard.total_unresolved}</b>"
     )
     lines.append("")
     return _truncate_html_lines(lines, f"<i>{ATTRIBUTION_LINE}</i>")

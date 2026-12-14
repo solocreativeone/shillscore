@@ -150,6 +150,8 @@ def test_no_em_dashes_across_all_reply_formatters():
     )
     stats_reply = format_stats_reply(stats)
     assert "—" not in stats_reply
+    assert "Unique calls: <b>1 call</b>" in stats_reply
+    assert "<b>PASS</b> (1 call)" in stats_reply
     assert stats_reply.splitlines()[-2] == ""
 
     lb = GroupLeaderboard(
@@ -185,6 +187,8 @@ def test_no_em_dashes_across_all_reply_formatters():
     )
     lb_reply = format_leaderboard_reply(lb)
     assert "—" not in lb_reply
+    assert "<b>Bob</b>: ShillScore <b>N/A</b> | 1 call" in lb_reply
+    assert "Calls: <b>4 calls</b>" in lb_reply
     assert lb_reply.splitlines()[-2] == ""
 
 

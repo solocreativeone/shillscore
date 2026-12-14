@@ -220,14 +220,15 @@ class Database:
                     self._conn.execute(f"ALTER TABLE token_checks ADD COLUMN {col_name} TEXT;")
             if "gt_score" not in cols:
                 self._conn.execute("ALTER TABLE token_checks ADD COLUMN gt_score REAL;")
-            self._conn.execute(
-                """
-                INSERT OR IGNORE INTO daily_call_usage (chat_id, user_id, usage_date, calls_used)
-                SELECT chat_id, sharer_user_id, substr(created_at, 1, 10), COUNT(*)
-                FROM token_checks
-                GROUP BY chat_id, sharer_user_id, substr(created_at, 1, 10)
-                """
-            )
+            if {"chat_id", "sharer_user_id", "created_at"}.issubset(cols):
+                self._conn.execute(
+                    """
+                    INSERT OR IGNORE INTO daily_call_usage (chat_id, user_id, usage_date, calls_used)
+                    SELECT chat_id, sharer_user_id, substr(created_at, 1, 10), COUNT(*)
+                    FROM token_checks
+                    GROUP BY chat_id, sharer_user_id, substr(created_at, 1, 10)
+                    """
+                )
 
     def close(self) -> None:
         with self._lock:
