@@ -199,7 +199,7 @@ Safety checks included in a token verdict.
 
 ![ShillScore leaderboard](docs/leaderboard.jpg)
 
-Group ShillScore leaderboard.
+ShillScore leaderboard with the ranked section.
 
 ![Group stats](docs/stats.jpg)
 
