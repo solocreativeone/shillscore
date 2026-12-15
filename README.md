@@ -1,6 +1,6 @@
 # ShillScore
 
-A cross-platform Python Telegram bot that creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. It runs on Linux, macOS, Windows, and Android through Termux. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit.
+A Python Telegram bot tested on Android through Termux with Python 3.13. It creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit. To try it, message the live bot or watch the demo (links to be added).
 
 Built during the hackathon from 1 Dec 2026.
 
@@ -21,7 +21,7 @@ Built during the hackathon from 1 Dec 2026.
 
 ## Supported Platforms
 
-ShillScore requires **Python 3.10 or newer** and an internet connection. The bot can run on Linux, macOS, Windows, or Android using Termux. It uses Python's built-in SQLite support and Pillow for chart images. Pillow is installed with the project dependencies; on Termux, install it from the Termux package manager if pip cannot provide a compatible build.
+ShillScore requires **Python 3.10 or newer** and an internet connection. It is tested on Android through Termux with Python 3.13. It uses Python's built-in SQLite support and Pillow for chart images. Pillow is installed with the project dependencies; on Termux, install it from the Termux package manager if pip cannot provide a compatible build.
 
 The bot must keep running to receive messages and perform scheduled rechecks. A laptop or phone is suitable for development and demos; for a continuously available bot, run it on an always-on machine or server. Keep the database file on persistent storage so checks and pending rechecks survive restarts.
 
