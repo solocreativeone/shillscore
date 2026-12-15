@@ -131,6 +131,7 @@ Dexscreener Solana URLs contain a pair address, which can differ from the token 
 - `/check <solana_address>`, `/c <solana_address>`: Check a specific Solana token address.
 - `/stats`, `/s`: Show this group's verdict counts, 1h/24h recheck counts, median returns, and any unresolved 24h tokens (with inline **Refresh** / **ShillScore** buttons).
 - `/leaderboard`, `/lb`: Show this group's **ShillScore** rankings (with inline **Refresh** / **Group Stats** buttons).
+- Unresolved totals can differ between `/stats` and `/leaderboard` because `/stats` counts repeat shares while `/leaderboard` counts first shares only.
 - Verdict replies use Telegram HTML with tap-to-copy mint addresses, status badges, and quick inline links to **GeckoTerminal**, **Solscan**, and **DexScreener**. When primary-pool OHLCV data is available, the verdict is sent as the photo caption on a Pillow-rendered price chart with a semi-transparent verdict stamp (`PASS`, `CAUTION`, or `AVOID`) and a `Data by CoinGecko API` footer strip; otherwise it falls back to a text-only reply. Bot commands (including `/c`, `/s`, `/lb`, `/h`) are automatically registered in Telegram's `/` menu on startup.
 
 In groups, each person can submit up to **5 token checks per UTC day**. Every submitted address counts, including duplicate token addresses, and the limit resets at **00:00 UTC**. The existing per-message limit remains **3 unique addresses**. Private chats are not subject to the group cap.
@@ -188,7 +189,18 @@ Each token gets a risk snapshot from four token/pool/holder metrics plus two Sol
 
 ## Screenshots
 
-*Screenshots coming soon:*
-- Token verdict reply (`/check`)
-- Group stats (`/stats`)
-- Group ShillScore rankings (`/leaderboard`)
+![Verdict reply with price chart and stamp](docs/verdict-chart.jpg)
+
+Verdict with its price chart and verdict stamp.
+
+![Safety checks](docs/verdict-checks.jpg)
+
+Safety checks included in a token verdict.
+
+![ShillScore leaderboard](docs/leaderboard.jpg)
+
+Group ShillScore leaderboard.
+
+![Group stats](docs/stats.jpg)
+
+Group verdict and recheck statistics.
