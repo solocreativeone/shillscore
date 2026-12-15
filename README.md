@@ -1,6 +1,12 @@
 # ShillScore
 
-A Python Telegram bot tested on Android through Termux with Python 3.13. It creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit. To try it, message the live bot or watch the demo (links to be added).
+A Python Telegram bot tested on Android through Termux with Python 3.13. It creates transparent Solana token risk snapshots from the **CoinGecko Analyst API (Onchain)**, returns a `PASS`, `CAUTION`, or `AVOID` verdict with explicit reasons, rechecks token prices at **1h** and **24h** in SQLite, and tracks per-group **ShillScore** leaderboards. A verdict describes these checks and thresholds only; it is not a safety guarantee or contract audit.
+
+## Try it
+
+Live bot: https://t.me/shillscore_bot (may be offline outside the judging period). Send `/c` followed by a Solana token address, or add it to a group.
+
+Demo video: (link to be added)
 
 Built during the hackathon from 1 Dec 2026.
 
