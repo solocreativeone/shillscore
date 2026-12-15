@@ -6,7 +6,7 @@ A Python Telegram bot tested on Android through Termux with Python 3.13. It crea
 
 Live bot: https://t.me/shillscore_bot (may be offline outside the judging period). Send `/c` followed by a Solana token address, or add it to a group.
 
-Demo video:[ (link to be added)](https://x.com/solocreativeone/status/2132966263773167699?a=cpr2XcoocoXIzo9yOzw&s=19)
+Demo video:[ (Demo Video)](https://x.com/solocreativeone/status/2132966263773167699?a=cpr2XcoocoXIzo9yOzw&s=19)
 
 Built during the hackathon from 1 Dec 2026.
 
